@@ -1,6 +1,6 @@
 :root {
-  --canvas-bg: #f6f6f4;
-  --canvas-dot: #cfcfca;
+  --canvas-bg: #eceff4;
+  --canvas-dot: #bcc4d1;
   --surface: #ffffff;
   --surface-2: #fafaf9;
   --note-bg: #fffdf5;
@@ -29,8 +29,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas-bg: #18181a;
-    --canvas-dot: #38383c;
+    --canvas-bg: #171a21;
+    --canvas-dot: #343c4a;
     --surface: #222225;
     --surface-2: #26262a;
     --note-bg: #26251f;
