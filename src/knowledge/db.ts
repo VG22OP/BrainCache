@@ -1,0 +1,35 @@
+import Dexie, { type Table } from 'dexie'
+import type {
+  Canvas,
+  CanvasObject,
+  Capture,
+  ProviderConnection,
+  Source,
+  StoredFile,
+  SyncRecord,
+} from './models'
+
+class BrainCacheDB extends Dexie {
+  canvases!: Table<Canvas, string>
+  objects!: Table<CanvasObject, string>
+  sources!: Table<Source, string>
+  files!: Table<StoredFile, string>
+  captures!: Table<Capture, string>
+  syncRecords!: Table<SyncRecord, string>
+  connections!: Table<ProviderConnection, string>
+
+  constructor() {
+    super('braincache')
+    this.version(1).stores({
+      canvases: 'id',
+      objects: 'id, canvasId',
+      sources: 'id, fingerprint',
+      files: 'id',
+      captures: 'id, sourceId, canvasId, createdAt',
+      syncRecords: 'id, captureId, providerId, status, nextAttemptAt',
+      connections: 'providerId',
+    })
+  }
+}
+
+export const db = new BrainCacheDB()

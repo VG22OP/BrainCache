@@ -1,0 +1,369 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 2447 >>
+stream
+BT
+/F1 20 Tf
+72 740 Td
+(Chapter 1: Notes on Distributed Systems) Tj
+/F1 11 Tf
+0 -34 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 2447 >>
+stream
+BT
+/F1 20 Tf
+72 740 Td
+(Chapter 2: Notes on Distributed Systems) Tj
+/F1 11 Tf
+0 -34 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 2447 >>
+stream
+BT
+/F1 20 Tf
+72 740 Td
+(Chapter 3: Notes on Distributed Systems) Tj
+/F1 11 Tf
+0 -34 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 2447 >>
+stream
+BT
+/F1 20 Tf
+72 740 Td
+(Chapter 4: Notes on Distributed Systems) Tj
+/F1 11 Tf
+0 -34 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+(Distributed systems are collections of independent computers that appear to) Tj
+0 -15 Td
+(their users as a single coherent system.) Tj
+0 -15 Td
+0 -9 Td
+(The fundamental problem is that messages can be delayed, reordered,) Tj
+0 -15 Td
+(duplicated, or lost, and machines can fail at any time without warning.) Tj
+0 -15 Td
+0 -9 Td
+(Consensus algorithms such as Paxos and Raft allow a group of machines to agree) Tj
+0 -15 Td
+(on a sequence of values even when some of them crash.) Tj
+0 -15 Td
+0 -9 Td
+(A well-known result shows that in an asynchronous network no deterministic) Tj
+0 -15 Td
+(protocol can guarantee consensus if even one process may fail.) Tj
+0 -15 Td
+0 -9 Td
+(Practical systems therefore rely on timeouts and partial synchrony, accepting) Tj
+0 -15 Td
+(that liveness may be lost temporarily while safety is preserved.) Tj
+0 -15 Td
+0 -9 Td
+(Replication improves availability and read throughput, but every replica) Tj
+0 -15 Td
+(introduces another place where state can diverge from the others.) Tj
+0 -15 Td
+0 -9 Td
+(Idempotent operations are easier to retry safely: performing them twice has) Tj
+0 -15 Td
+(the same effect as performing them once.) Tj
+0 -15 Td
+0 -9 Td
+ET
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000134 00000 n 
+0000000231 00000 n 
+0000000357 00000 n 
+0000002856 00000 n 
+0000002982 00000 n 
+0000005481 00000 n 
+0000005607 00000 n 
+0000008106 00000 n 
+0000008234 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+10734
+%%EOF

@@ -1,0 +1,51 @@
+# BrainCache
+
+An infinite-canvas knowledge workspace. Open PDFs on a canvas, turn on **Notes Mode**, click where a passage starts and **Shift-click** where it ends — the exact text is captured as a note with its source and page, saved locally, and synced to Notion in the background.
+
+## Run
+
+```bash
+npm install
+npm run dev        # web on http://localhost:5173, local API on 127.0.0.1:8787
+```
+
+`npm run typecheck` and `npm run build` check the app and server. `node scripts/make-test-pdf.mjs` regenerates the text-layer test PDF in `test-fixtures/`.
+
+## Using it
+
+| Action | How |
+| --- | --- |
+| Add a PDF | **+ PDF**, or drop PDF files on the canvas |
+| Pan | Drag empty canvas, scroll wheel, middle-drag, or Space+drag |
+| Zoom | Ctrl/⌘ + wheel, trackpad pinch, or the toolbar |
+| Move / resize | Drag a window's header / bottom-right corner |
+| Capture | **N** (or Notes Mode), click passage start, **Shift-click** its end |
+| Back to source | Click the source chip on a captured note |
+| Organize | **Organize** — groups each source with its notes, no overlaps |
+
+## Notion
+
+1. Create an internal integration at notion.so/profile/integrations and copy its secret.
+2. Share the target database with the integration (••• → Connections).
+3. In BrainCache: **Connect Notion** → paste the secret → pick the database. Missing `Source`, `Page`, `Captured` and `Capture ID` properties are added.
+
+The secret is stored only by the local server in `server/.data/` (git-ignored). Captures never wait for Notion: they're saved locally first and pushed by a persistent, rate-limited outbox with backoff and duplicate protection.
+
+## Architecture
+
+```
+src/
+  canvas/        camera, pan/zoom, object frames (drag/resize), object-type registry, drag perf mode
+  sources/pdf/   PDF.js loading/cache, virtualized pages, text layer, exact-text selection
+  capture/       Notes Mode state machine, CaptureAdapter interface, capture engine
+  knowledge/     domain models + IndexedDB (Dexie) — the source of truth
+  sync/          ExternalKnowledgeProvider interface, outbox SyncService, providers/notion
+  layout/        Organize: pure deterministic layout function
+  objects/       note object view
+  ui/            toolbar, Notion panel, FPS meter
+server/          Hono server: holds the Notion secret and proxies Notion's API
+```
+
+- **New object types** (YouTube, web): add an entry to `canvas/registry.ts`.
+- **New capture sources**: implement `CaptureAdapter` in the viewer; Notes Mode and the capture engine are source-agnostic. Provenance is the tagged `Locator` union in `knowledge/models.ts`.
+- **New sync destinations** (Obsidian, files): implement `ExternalKnowledgeProvider` and register it in `sync/syncService.ts`.

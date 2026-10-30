@@ -1,0 +1,121 @@
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Client } from '@notionhq/client'
+import {
+  createCapturePage,
+  findExisting,
+  listDataSources,
+  makeClient,
+  prepareDataSource,
+  SyncError,
+  toSyncError,
+  whoAmI,
+  type CaptureDTO,
+  type NotionSchema,
+} from './notion.js'
+
+/**
+ * Local-only API server. Its one job is to hold the Notion secret and talk to
+ * Notion's API, which browsers can't call directly. It stores no knowledge.
+ */
+const PORT = Number(process.env.PORT ?? 8787)
+const DATA_DIR = join(dirname(fileURLToPath(import.meta.url)), '.data')
+const TOKEN_FILE = join(DATA_DIR, 'notion.json')
+
+let notion: { client: Client; accountName: string } | null = null
+
+async function loadToken() {
+  try {
+    const saved = JSON.parse(await readFile(TOKEN_FILE, 'utf8')) as { token: string; accountName: string }
+    notion = { client: makeClient(saved.token), accountName: saved.accountName }
+  } catch {
+    notion = null
+  }
+}
+
+function requireNotion() {
+  if (!notion) throw new SyncError('Notion is not connected', 401, false, 'unauthorized')
+  return notion.client
+}
+
+const app = new Hono()
+
+// Only accept requests addressed to localhost (blocks DNS-rebinding), and only
+// JSON bodies for writes (forces a CORS preflight that other sites can't pass).
+app.use('*', async (c, next) => {
+  const host = (c.req.header('host') ?? '').replace(/:\d+$/, '')
+  if (host !== 'localhost' && host !== '127.0.0.1') return c.json({ error: 'Forbidden host' }, 403)
+  if (c.req.method !== 'GET' && c.req.method !== 'DELETE' && !c.req.header('content-type')?.includes('application/json')) {
+    return c.json({ error: 'JSON required' }, 415)
+  }
+  await next()
+})
+
+app.onError((e, c) => {
+  const err = toSyncError(e)
+  if (err.status >= 500) console.error(e)
+  return c.json(
+    { error: err.message, code: err.code, retryable: err.retryable, retryAfterMs: err.retryAfterMs },
+    err.status as 400,
+  )
+})
+
+app.get('/api/notion/connection', (c) => c.json({ connected: !!notion, accountName: notion?.accountName }))
+
+app.post('/api/notion/connection', async (c) => {
+  const { token } = await c.req.json<{ token?: string }>()
+  if (!token) throw new SyncError('Missing integration secret', 400, false)
+  const client = makeClient(token)
+  const accountName = await whoAmI(client) // validates the secret
+  await mkdir(DATA_DIR, { recursive: true })
+  await writeFile(TOKEN_FILE, JSON.stringify({ token, accountName }), { mode: 0o600 })
+  notion = { client, accountName }
+  return c.json({ accountName })
+})
+
+app.delete('/api/notion/connection', async (c) => {
+  notion = null
+  await rm(TOKEN_FILE, { force: true })
+  return c.json({ ok: true })
+})
+
+app.get('/api/notion/destinations', async (c) => {
+  const results = await listDataSources(requireNotion(), c.req.query('q') ?? '')
+  return c.json({ results })
+})
+
+app.post('/api/notion/destinations/:id/prepare', async (c) => {
+  return c.json(await prepareDataSource(requireNotion(), c.req.param('id')))
+})
+
+app.post('/api/notion/captures', async (c) => {
+  const client = requireNotion()
+  const body = await c.req.json<{
+    dataSourceId: string
+    schema: NotionSchema
+    checkExisting?: boolean
+    capture: CaptureDTO
+  }>()
+  let schema = body.schema
+  if (body.checkExisting) {
+    const existing = await findExisting(client, body.dataSourceId, schema, body.capture.id)
+    if (existing) return c.json(existing)
+  }
+  try {
+    return c.json(await createCapturePage(client, body.dataSourceId, schema, body.capture))
+  } catch (e) {
+    // The database's properties may have been renamed in Notion since we cached them.
+    if (toSyncError(e).code !== 'validation_error') throw e
+    schema = (await prepareDataSource(client, body.dataSourceId)).meta
+    const res = await createCapturePage(client, body.dataSourceId, schema, body.capture)
+    return c.json({ ...res, meta: schema })
+  }
+})
+
+await loadToken()
+serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, () => {
+  console.log(`BrainCache API on http://127.0.0.1:${PORT} (Notion ${notion ? 'connected' : 'not connected'})`)
+})

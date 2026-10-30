@@ -1,0 +1,19 @@
+import type { ID, Locator, Source } from '../knowledge/models'
+
+/**
+ * Implemented by each source viewer (PDF now; video/web later). Notes Mode
+ * and the capture engine only talk to this interface, never to PDF.js.
+ */
+export interface CaptureAdapter<P = unknown> {
+  objectId: ID
+  source: () => Source | undefined
+  /** Caret position under a screen point, or null if there's no text there. */
+  hitTest(clientX: number, clientY: number): P | null
+  /** Exact text and provenance between two positions (in any order). */
+  resolve(a: P, b: P): Promise<ResolvedSelection | null>
+}
+
+export interface ResolvedSelection {
+  text: string
+  locator: Locator
+}

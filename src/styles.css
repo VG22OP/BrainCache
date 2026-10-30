@@ -1,0 +1,114 @@
+:root {
+  --canvas-bg: #f6f6f4;
+  --canvas-dot: #cfcfca;
+  --surface: #ffffff;
+  --surface-2: #fafaf9;
+  --note-bg: #fffdf5;
+  --pdf-bg: #ecece9;
+  --border: #e4e4e0;
+  --border-strong: #c9c9c3;
+  --hover: #f0f0ed;
+  --text: #1d1d1b;
+  --text-2: #5c5c57;
+  --text-3: #8f8f88;
+  --accent: #5b5bd6;
+  --accent-soft: #ececfb;
+  --accent-text: #ffffff;
+  --ok: #2f9e5b;
+  --warn: #c98a12;
+  --danger: #d0453a;
+  --capture-hl: rgb(255 214 64 / 0.38);
+  --capture-flash: rgb(91 91 214 / 0.42);
+  --suspended-bg: #2a2a2e;
+  --suspended-fg: #a7a7b0;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 16px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.14);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas-bg: #18181a;
+    --canvas-dot: #38383c;
+    --surface: #222225;
+    --surface-2: #26262a;
+    --note-bg: #26251f;
+    --pdf-bg: #1d1d20;
+    --border: #34343a;
+    --border-strong: #4a4a52;
+    --hover: #2e2e33;
+    --text: #ececea;
+    --text-2: #aeaea8;
+    --text-3: #7c7c76;
+    --accent: #8b8bf0;
+    --accent-soft: #2d2d4a;
+    --accent-text: #111;
+    --suspended-bg: #111113;
+    --suspended-fg: #6e6e76;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--canvas-bg);
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+}
+
+/* ---- PDF.js text layer (spans are created by PDF.js, so this can't be scoped) ---- */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer ::selection {
+  background: rgb(0 90 255 / 0.25);
+}
+.textLayer br::selection {
+  background: transparent;
+}

@@ -1,0 +1,237 @@
+import { defineStore } from 'pinia'
+import { markRaw, ref, shallowReactive, toRaw } from 'vue'
+import { db } from '../knowledge/db'
+import {
+  newId,
+  type Camera,
+  type Canvas,
+  type CanvasObject,
+  type Capture,
+  type ID,
+  type NoteObject,
+  type PdfObject,
+  type Source,
+} from '../knowledge/models'
+import { getObjectType } from '../canvas/registry'
+
+const DEFAULT_CANVAS_ID = 'default'
+
+/**
+ * Owns the canvas, its objects, sources and captures in memory and mirrors
+ * every change to IndexedDB. Writes are applied to memory first (optimistic)
+ * so the UI never waits on storage.
+ */
+export const useWorkspace = defineStore('workspace', () => {
+  const canvas = ref<Canvas | null>(null)
+  const objects = shallowReactive(new Map<ID, CanvasObject>())
+  const sources = shallowReactive(new Map<ID, Source>())
+  const captures = shallowReactive(new Map<ID, Capture>())
+  const error = ref<string | null>(null)
+  let topZ = 0
+
+  function reportError(message: string, e: unknown) {
+    console.error(message, e)
+    error.value = `${message}: ${e instanceof Error ? e.message : String(e)}`
+  }
+
+  function persist(p: Promise<unknown>, message: string) {
+    p.catch((e) => reportError(message, e))
+  }
+
+  async function load() {
+    let c = await db.canvases.get(DEFAULT_CANVAS_ID)
+    if (!c) {
+      c = {
+        id: DEFAULT_CANVAS_ID,
+        name: 'My workspace',
+        camera: { x: 0, y: 0, zoom: 1 },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }
+      await db.canvases.put(c)
+    }
+    canvas.value = c
+    const [objs, srcs, caps] = await Promise.all([
+      db.objects.where('canvasId').equals(c.id).toArray(),
+      db.sources.toArray(),
+      db.captures.where('canvasId').equals(c.id).toArray(),
+    ])
+    for (const o of objs) {
+      objects.set(o.id, o)
+      topZ = Math.max(topZ, o.z)
+    }
+    for (const s of srcs) sources.set(s.id, s)
+    for (const cap of caps) captures.set(cap.id, cap)
+  }
+
+  // Objects are replaced (not mutated) so shallowReactive consumers re-render.
+  function putObject(o: CanvasObject) {
+    objects.set(o.id, o)
+    persist(db.objects.put(o), 'Could not save object')
+  }
+
+  function updateObject(id: ID, patch: Partial<Pick<CanvasObject, 'x' | 'y' | 'w' | 'h' | 'z'>>) {
+    const o = objects.get(id)
+    if (!o) return
+    putObject({ ...o, ...patch } as CanvasObject)
+  }
+
+  function updateObjects(patches: { id: ID; x: number; y: number }[]) {
+    const next: CanvasObject[] = []
+    for (const p of patches) {
+      const o = objects.get(p.id)
+      if (!o) continue
+      const n = { ...o, x: p.x, y: p.y } as CanvasObject
+      objects.set(n.id, n)
+      next.push(n)
+    }
+    persist(db.objects.bulkPut(next), 'Could not save layout')
+  }
+
+  function bringToFront(id: ID) {
+    const o = objects.get(id)
+    if (!o || o.z === topZ) return
+    updateObject(id, { z: ++topZ })
+  }
+
+  let cameraTimer: number | undefined
+  function saveCamera(cam: Camera) {
+    if (!canvas.value) return
+    // Plain object: IndexedDB can't clone Vue's reactive proxies.
+    const snapshot: Canvas = { ...toRaw(canvas.value), camera: { x: cam.x, y: cam.y, zoom: cam.zoom }, updatedAt: Date.now() }
+    canvas.value = snapshot
+    clearTimeout(cameraTimer)
+    cameraTimer = window.setTimeout(() => persist(db.canvases.put(snapshot), 'Could not save view'), 400)
+  }
+
+  async function addPdf(file: File, at: { x: number; y: number }, fingerprint: string, pageCount: number) {
+    // Same book opened twice keeps one identity (and its captures).
+    let source = (await db.sources.where('fingerprint').equals(fingerprint).first()) ?? null
+    if (!source) {
+      const fileId = newId()
+      source = {
+        id: newId(),
+        type: 'pdf',
+        name: file.name.replace(/\.pdf$/i, ''),
+        fileId,
+        fingerprint,
+        pageCount,
+        lastPage: 1,
+        createdAt: Date.now(),
+      }
+      await db.transaction('rw', db.files, db.sources, async () => {
+        await db.files.put({ id: fileId, blob: file, name: file.name, size: file.size })
+        await db.sources.put(source!)
+      })
+    }
+    sources.set(source.id, source)
+    const size = getObjectType('pdf').defaultSize
+    const obj: PdfObject = {
+      id: newId(),
+      canvasId: canvas.value!.id,
+      type: 'pdf',
+      x: at.x,
+      y: at.y,
+      w: size.w,
+      h: size.h,
+      z: ++topZ,
+      data: { sourceId: source.id },
+    }
+    putObject(obj)
+    return obj
+  }
+
+  function addNote(at: { x: number; y: number }, text = '') {
+    const size = getObjectType('note').defaultSize
+    const obj: NoteObject = {
+      id: newId(),
+      canvasId: canvas.value!.id,
+      type: 'note',
+      x: at.x,
+      y: at.y,
+      w: size.w,
+      h: size.h,
+      z: ++topZ,
+      data: { text },
+    }
+    putObject(obj)
+    return obj
+  }
+
+  function updateNoteText(id: ID, text: string) {
+    const o = objects.get(id)
+    if (o?.type !== 'note') return
+    putObject({ ...o, data: { ...o.data, text } })
+  }
+
+  /** Called by the capture engine: memory first, then one DB transaction. */
+  function addCaptureWithNote(capture: Capture, note: NoteObject) {
+    note.z = ++topZ
+    captures.set(capture.id, capture)
+    objects.set(note.id, note)
+    return db.transaction('rw', db.captures, db.objects, async () => {
+      await db.captures.put(capture)
+      await db.objects.put(note)
+    })
+  }
+
+  function rollbackCapture(captureId: ID, noteId: ID) {
+    captures.delete(captureId)
+    objects.delete(noteId)
+  }
+
+  function removeObject(id: ID) {
+    const o = objects.get(id)
+    if (!o) return
+    objects.delete(id)
+    const captureId = o.type === 'note' ? o.data.captureId : undefined
+    if (captureId) captures.delete(captureId)
+    persist(
+      db.transaction('rw', db.objects, db.captures, db.syncRecords, async () => {
+        await db.objects.delete(id)
+        if (captureId) {
+          await db.captures.delete(captureId)
+          await db.syncRecords.where('captureId').equals(captureId).delete()
+        }
+      }),
+      'Could not delete object',
+    )
+  }
+
+  function setSourceLastPage(sourceId: ID, page: number) {
+    const s = sources.get(sourceId)
+    if (!s || s.lastPage === page) return
+    const n = { ...s, lastPage: page }
+    sources.set(sourceId, n)
+    persist(db.sources.update(sourceId, { lastPage: page }), 'Could not save page')
+  }
+
+  async function getSourceFile(sourceId: ID): Promise<Blob> {
+    const s = sources.get(sourceId)
+    if (!s) throw new Error('Unknown source')
+    const f = await db.files.get(s.fileId)
+    if (!f) throw new Error(`The file for "${s.name}" is missing`)
+    return markRaw(f.blob)
+  }
+
+  return {
+    canvas,
+    objects,
+    sources,
+    captures,
+    error,
+    load,
+    updateObject,
+    updateObjects,
+    bringToFront,
+    saveCamera,
+    addPdf,
+    addNote,
+    updateNoteText,
+    addCaptureWithNote,
+    rollbackCapture,
+    removeObject,
+    setSourceLastPage,
+    getSourceFile,
+  }
+})
