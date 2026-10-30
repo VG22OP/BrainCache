@@ -25,6 +25,8 @@ export const useCanvasView = defineStore('canvasView', () => {
   const perfModeEnabled = ref(readFlag('bc.perfMode', true))
   const showFps = ref(readFlag('bc.showFps', false))
   const animatingLayout = ref(false)
+  /** Bumped to replay the holographic scan-in on every frame (e.g. after Organize). */
+  const holoScan = ref(0)
   let viewportEl: HTMLElement | null = null
 
   watch(perfModeEnabled, (v) => {
@@ -118,7 +120,9 @@ export const useCanvasView = defineStore('canvasView', () => {
     perfModeEnabled,
     showFps,
     animatingLayout,
+    holoScan,
     setViewport,
+    viewportRect,
     setCamera,
     screenToWorld,
     viewportCenterWorld,

@@ -103,7 +103,10 @@ function runOrganize() {
   view.animatingLayout = true
   ws.updateObjects([...positions].map(([id, p]) => ({ id, ...p })))
   fit()
-  setTimeout(() => (view.animatingLayout = false), 420)
+  setTimeout(() => {
+    view.animatingLayout = false
+    view.holoScan++ // re-materialize every window in its new spot
+  }, 420)
 }
 
 const empty = computed(() => ready.value && ws.objects.size === 0)
@@ -156,7 +159,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   inset: 0;
   border: 2px solid var(--accent);
   pointer-events: none;
-  z-index: 20;
+  z-index: 36; /* above a full-screen window (35) */
 }
 .empty {
   position: absolute;
@@ -197,7 +200,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   font-size: 12.5px;
   white-space: nowrap;
   box-shadow: var(--shadow-md);
-  z-index: 25;
+  z-index: 36;
   pointer-events: none;
   max-width: calc(100vw - 32px);
   overflow: hidden;

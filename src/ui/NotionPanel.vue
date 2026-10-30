@@ -122,7 +122,10 @@ onMounted(refreshStatus)
         <button :disabled="busy">Search</button>
       </form>
       <ul class="list">
-        <li v-if="destinations && !destinations.length" class="muted">No databases shared with the integration.</li>
+        <li v-if="destinations && !destinations.length" class="muted empty">
+          No databases are shared with this integration yet. In Notion, open the database as a full page →
+          <b>•••</b> (top right) → <b>Connections</b> → add your integration, then search again.
+        </li>
         <li v-for="d in destinations ?? []" :key="d.id">
           <button :disabled="busy" @click="choose(d)">
             <span>{{ d.title }}</span>
@@ -262,6 +265,9 @@ button.link {
   align-items: flex-start;
   margin-bottom: 4px;
   text-align: left;
+}
+.list .empty {
+  line-height: 1.45;
 }
 .list small {
   color: var(--text-3);

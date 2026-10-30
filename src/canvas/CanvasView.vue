@@ -4,6 +4,7 @@ import ObjectFrame from './ObjectFrame.vue'
 import { getObjectType } from './registry'
 import { useCanvasView } from './canvasView'
 import { useWorkspace } from '../stores/workspace'
+import { laser } from './laser'
 import type { CanvasObject } from '../knowledge/models'
 
 const emit = defineEmits<{ dropFiles: [files: File[], at: { x: number; y: number }] }>()
@@ -11,6 +12,7 @@ const emit = defineEmits<{ dropFiles: [files: File[], at: { x: number; y: number
 const view = useCanvasView()
 const ws = useWorkspace()
 const viewportEl = ref<HTMLElement | null>(null)
+const laserEl = ref<HTMLCanvasElement | null>(null)
 
 const GRID = 24
 
@@ -113,12 +115,14 @@ watch(
 
 onMounted(() => {
   view.setViewport(viewportEl.value)
+  laser.attach(laserEl.value!, viewportEl.value!)
   viewportEl.value!.addEventListener('wheel', onWheel, { passive: false })
   window.addEventListener('keydown', onKey)
   window.addEventListener('keyup', onKey)
 })
 onBeforeUnmount(() => {
   view.setViewport(null)
+  laser.detach()
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('keyup', onKey)
 })
@@ -147,6 +151,7 @@ onBeforeUnmount(() => {
         :suspended="isSuspended(o)"
       />
     </div>
+    <canvas ref="laserEl" class="laser" aria-hidden="true" />
     <slot />
   </div>
 </template>
@@ -177,6 +182,13 @@ onBeforeUnmount(() => {
 /* While anything is being manipulated, no content needs hit-testing or hover styles. */
 .viewport.is-manipulating :deep(.frame__body),
 .viewport.is-panning :deep(.frame__body) {
+  pointer-events: none;
+}
+.laser {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 .viewport.is-animating :deep(.frame) {

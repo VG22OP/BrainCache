@@ -24,6 +24,14 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 16px rgb(0 0 0 / 0.06);
   --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.14);
+  /* Holographic scan-in (ObjectFrame) */
+  --holo: rgb(0 170 255);
+  --holo-beam: rgb(200 245 255);
+  --holo-head: rgb(140 255 230);
+  --holo-glow: rgb(0 170 255 / 0.35);
+  --holo-wash: rgb(10 60 110 / 0.2);
+  --holo-grid: rgb(90 210 255 / 0.12);
+  --holo-line: rgb(120 220 255 / 0.06);
   color-scheme: light;
 }
 

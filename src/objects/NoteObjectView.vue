@@ -5,7 +5,8 @@ import { useWorkspace } from '../stores/workspace'
 import { useNotesMode } from '../capture/notesMode'
 import { syncService } from '../sync/syncService'
 
-const props = defineProps<{ object: NoteObject; suspended: boolean }>()
+defineOptions({ inheritAttrs: false })
+const props = defineProps<{ object: NoteObject; suspended: boolean; fullscreen?: boolean }>()
 
 const ws = useWorkspace()
 const notes = useNotesMode()

@@ -9,7 +9,7 @@ import { useWorkspace } from '../../stores/workspace'
 import { useCanvasView } from '../../canvas/canvasView'
 import { useNotesMode } from '../../capture/notesMode'
 
-const props = defineProps<{ object: PdfObject; suspended: boolean }>()
+const props = defineProps<{ object: PdfObject; suspended: boolean; fullscreen?: boolean }>()
 
 const ws = useWorkspace()
 const view = useCanvasView()
@@ -17,7 +17,7 @@ const notes = useNotesMode()
 
 const PAD = 12
 const GAP = 12
-const SCROLLBAR = 10
+const SCROLLBAR = 16 // Windows scrollbars are ~15px
 
 const sourceId = computed(() => props.object.data.sourceId)
 const source = computed(() => ws.sources.get(sourceId.value))
@@ -36,6 +36,31 @@ const pageDom = new Map<number, { pageEl: HTMLElement; textDivs: HTMLElement[] }
 const pageCount = computed(() => doc.value?.numPages ?? 0)
 const pageNumbers = computed(() => Array.from({ length: pageCount.value }, (_, i) => i + 1))
 const cssWidth = computed(() => Math.max(120, props.object.w - PAD * 2 - SCROLLBAR))
+
+// Full screen sits outside the zoomed canvas, so render at 1:1 there.
+const renderZoom = computed(() => (props.fullscreen ? 1 : view.settledZoom))
+
+// When the width changes (resize, entering/leaving full screen) every page
+// rescales; keep the same spot of the same page at the top of the view.
+let anchorBeforeResize: { page: number; frac: number } | null = null
+watch(
+  cssWidth,
+  () => {
+    const el = scroller.value
+    const pe = el?.querySelector<HTMLElement>(`.pdf-page[data-page="${currentPage.value}"]`)
+    anchorBeforeResize = el && pe ? { page: currentPage.value, frac: (el.scrollTop + PAD - pe.offsetTop) / pe.offsetHeight } : null
+  },
+  { flush: 'pre' },
+)
+watch(
+  cssWidth,
+  () => {
+    const a = anchorBeforeResize
+    const pe = a && scroller.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${a.page}"]`)
+    if (a && pe) scroller.value!.scrollTop = pe.offsetTop - PAD + a.frac * pe.offsetHeight
+  },
+  { flush: 'post' },
+)
 
 function sizeOf(p: number) {
   return pageSizes.get(p) ?? defaultSize.value
@@ -245,7 +270,7 @@ function step(delta: number) {
           :scale="scaleOf(p)"
           :size="sizeOf(p)"
           :active="nearPages.has(p)"
-          :render-zoom="view.settledZoom"
+          :render-zoom="renderZoom"
           :highlights="savedRectsByPage.get(p) ?? []"
           :flash-rects="flashRectsByPage.get(p) ?? []"
           :anchor="anchorFor(p)"
