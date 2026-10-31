@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import PdfPage from './PdfPage.vue'
+import CaptureTargetPicker from '../../ui/knowledge/CaptureTargetPicker.vue'
 import { acquireDocument, getPageText, releaseDocument, type PDFDocumentProxy, type PageTextItem } from './pdfjs'
 import { comparePositions, extractText, hitTestPage, selectionRects, type PdfPosition } from './textSelection'
 import type { NormRect, PdfObject } from '../../knowledge/models'
@@ -18,6 +19,7 @@ const notes = useNotesMode()
 const PAD = 12
 const GAP = 12
 const SCROLLBAR = 16 // Windows scrollbars are ~15px
+const FRAME_BORDER = 2 // the window frame's 1px border on each side
 
 const sourceId = computed(() => props.object.data.sourceId)
 const source = computed(() => ws.sources.get(sourceId.value))
@@ -35,7 +37,7 @@ const pageDom = new Map<number, { pageEl: HTMLElement; textDivs: HTMLElement[] }
 
 const pageCount = computed(() => doc.value?.numPages ?? 0)
 const pageNumbers = computed(() => Array.from({ length: pageCount.value }, (_, i) => i + 1))
-const cssWidth = computed(() => Math.max(120, props.object.w - PAD * 2 - SCROLLBAR))
+const cssWidth = computed(() => Math.max(120, props.object.w - PAD * 2 - SCROLLBAR - (props.fullscreen ? 0 : FRAME_BORDER)))
 
 // Full screen sits outside the zoomed canvas, so render at 1:1 there.
 const renderZoom = computed(() => (props.fullscreen ? 1 : view.settledZoom))
@@ -327,6 +329,7 @@ function onPageKey(e: KeyboardEvent) {
           <span>/ {{ pageCount }}</span>
         </label>
         <button title="Next page" @click="step(1)">›</button>
+        <CaptureTargetPicker :source-id="sourceId" />
       </div>
     </template>
   </div>

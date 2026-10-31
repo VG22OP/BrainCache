@@ -16,6 +16,7 @@ import {
   type CaptureDTO,
   type NotionSchema,
 } from './notion.js'
+import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
 
 /**
  * Local-only API server. Its one job is to hold the Notion secret and talk to
@@ -91,12 +92,47 @@ app.post('/api/notion/destinations/:id/prepare', async (c) => {
   return c.json(await prepareDataSource(requireNotion(), c.req.param('id')))
 })
 
+// ---------- Knowledge Library (read side) ----------
+
+app.get('/api/notion/libraries/:id/shape', async (c) => {
+  return c.json(await describeLibrary(requireNotion(), c.req.param('id')))
+})
+
+app.get('/api/notion/libraries/:id/pages', async (c) => {
+  const q = c.req.query()
+  const editedAfter = Number(q.editedAfter)
+  return c.json(
+    await listLibraryPages(requireNotion(), c.req.param('id'), {
+      editedAfter: Number.isFinite(editedAfter) && editedAfter > 0 ? editedAfter : undefined,
+      cursor: q.cursor || undefined,
+      groupProp: q.groupProp || undefined,
+      parentProp: q.parentProp || undefined,
+      sourceIdProp: q.sourceIdProp || undefined,
+    }),
+  )
+})
+
+app.get('/api/notion/pages/:id/children', async (c) => {
+  return c.json({ results: await listChildPages(requireNotion(), c.req.param('id')) })
+})
+
+app.get('/api/notion/pages/:id', async (c) => {
+  return c.json(await getPageContent(requireNotion(), c.req.param('id')))
+})
+
+app.get('/api/notion/blocks/:id/children', async (c) => {
+  return c.json({ results: await getBlockChildren(requireNotion(), c.req.param('id')) })
+})
+
+// ---------- Capture sync (write side) ----------
+
 app.post('/api/notion/captures', async (c) => {
   const client = requireNotion()
   const body = await c.req.json<{
     dataSourceId: string
     schema: NotionSchema
     checkExisting?: boolean
+    targetPageId?: string
     capture: CaptureDTO
   }>()
   let schema = body.schema
@@ -104,13 +140,13 @@ app.post('/api/notion/captures', async (c) => {
   const stale = !isCurrentSchema(schema)
   if (stale) schema = (await prepareDataSource(client, body.dataSourceId)).meta
   try {
-    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, !!body.checkExisting)
+    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, !!body.checkExisting, body.targetPageId)
     return c.json(stale ? { ...res, meta: schema } : res)
   } catch (e) {
     // The database's properties may have been renamed in Notion since we cached them.
     if (toSyncError(e).code !== 'validation_error') throw e
     schema = (await prepareDataSource(client, body.dataSourceId)).meta
-    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, true)
+    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, true, body.targetPageId)
     return c.json({ ...res, meta: schema })
   }
 })

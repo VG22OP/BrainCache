@@ -1,7 +1,14 @@
 import { reactive } from 'vue'
 import { db } from '../knowledge/db'
 import type { ID, ProviderConnection, SyncRecord } from '../knowledge/models'
-import { ProviderError, type ExternalKnowledgeProvider } from './provider'
+import { ProviderError, type ExternalKnowledgeProvider, type PushResult } from './provider'
+
+export interface PushedEvent {
+  captureId: ID
+  sourceId: ID
+  providerId: string
+  result: PushResult
+}
 import { notionProvider } from './providers/notion/NotionProvider'
 
 const MIN_REQUEST_INTERVAL_MS = 350 // Notion allows ~3 req/s on average
@@ -33,6 +40,12 @@ class SyncService {
   private running = false
   private wakeTimer: number | undefined
   private lastRequestAt = 0
+  private pushedListeners: ((e: PushedEvent) => void)[] = []
+
+  /** Notified after each successful push, e.g. to link captures to the page they landed in. */
+  onPushed(fn: (e: PushedEvent) => void) {
+    this.pushedListeners.push(fn)
+  }
 
   async init() {
     // Cached connection metadata makes the app usable immediately, with no network wait.
@@ -189,11 +202,18 @@ class SyncService {
         attempts: r.attempts + 1,
         lastError: undefined,
       })
+      for (const fn of this.pushedListeners) {
+        try {
+          fn({ captureId: capture.id, sourceId: capture.sourceId, providerId: rec.providerId, result: res })
+        } catch (err) {
+          console.error('onPushed listener failed', err)
+        }
+      }
     } catch (e) {
       const err = e instanceof ProviderError ? e : new ProviderError(String(e), true)
       const attempts = r.attempts + 1
       if (err.code === 'unauthorized') this.state.reconnectNeeded.add(rec.providerId)
-      if (err.message.startsWith('Local server unreachable')) this.state.serverReachable = false
+      if (err.code === 'unreachable') this.state.serverReachable = false
       const giveUp = !err.retryable || attempts >= MAX_AUTO_ATTEMPTS
       const backoff = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (attempts - 1)) * (0.75 + Math.random() * 0.5)
       r = await this.update(r, {

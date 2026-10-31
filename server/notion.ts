@@ -1,4 +1,5 @@
 import { Client, APIResponseError, isNotionClientError } from '@notionhq/client'
+import { iconOf } from './knowledge.js'
 
 export interface NotionSchema {
   titleProp: string
@@ -40,7 +41,7 @@ export function toSyncError(e: unknown): SyncError {
         return new SyncError('Notion rejected the integration secret. Reconnect Notion.', 401, false, 'unauthorized')
       case 'restricted_resource':
       case 'object_not_found':
-        return new SyncError('Database not found. Is it shared with the integration?', 404, false, 'not_found')
+        return new SyncError('Not found in Notion: deleted, or not shared with the integration.', 404, false, 'not_found')
       case 'rate_limited':
         return new SyncError('Notion rate limit', 429, true, 'rate_limited', Number.isFinite(retryAfter) ? retryAfter * 1000 : 2000)
       case 'validation_error':
@@ -53,9 +54,25 @@ export function toSyncError(e: unknown): SyncError {
   return new SyncError(e instanceof Error ? e.message : String(e), 502, true)
 }
 
+// Notion allows ~3 requests/s per integration. Capture sync and library
+// refreshes share that budget, so every call goes through one paced queue.
+const MIN_GAP_MS = 340
+let nextSlot = 0
+function paced<T>(run: () => Promise<T>): Promise<T> {
+  const now = Date.now()
+  const at = Math.max(now, nextSlot)
+  nextSlot = at + MIN_GAP_MS
+  return at === now ? run() : new Promise((r) => setTimeout(r, at - now)).then(run)
+}
+
 export function makeClient(token: string) {
-  // The browser-side outbox owns retries and pacing.
-  return new Client({ auth: token, retry: false, timeoutMs: 20_000 })
+  // The browser-side outbox owns retries; the server owns pacing.
+  return new Client({
+    auth: token,
+    retry: false,
+    timeoutMs: 20_000,
+    fetch: (url, init) => paced(() => fetch(url as string, init as RequestInit)) as never,
+  })
 }
 
 export async function whoAmI(client: Client) {
@@ -69,8 +86,8 @@ const plain = (rt: Array<{ plain_text: string }> | undefined) => (rt ?? []).map(
 export async function listDataSources(client: Client, query: string) {
   const res = await client.search({ query, filter: { property: 'object', value: 'data_source' }, page_size: 50 })
   return res.results.map((r) => {
-    const ds = r as unknown as { id: string; title?: Array<{ plain_text: string }>; database_parent?: unknown }
-    return { id: ds.id, title: plain(ds.title) || 'Untitled database' }
+    const ds = r as unknown as { id: string; title?: Array<{ plain_text: string }>; icon?: Parameters<typeof iconOf>[0] }
+    return { id: ds.id, title: plain(ds.title) || 'Untitled database', icon: iconOf(ds.icon) }
   })
 }
 
@@ -195,11 +212,19 @@ export async function appendCapture(
   schema: NotionSchema,
   c: CaptureDTO,
   checkExisting: boolean,
+  targetPageId?: string,
 ) {
-  let page = await findSourcePage(client, dataSourceId, schema, c)
+  // A chosen Knowledge Page wins; otherwise the source's own row (found or created).
+  let page = targetPageId
+    ? { id: targetPageId, url: `https://www.notion.so/${targetPageId.replace(/-/g, '')}` }
+    : await findSourcePage(client, dataSourceId, schema, c)
+  const isTarget = () => !!targetPageId && page?.id === targetPageId
   if (page && checkExisting) {
-    const existing = await findExistingBullet(client, page.id, c)
-    if (existing) return { externalId: existing, externalUrl: blockLink(page.url, existing) }
+    const existing = await findExistingBullet(client, page.id, c).catch((e) => {
+      if (toSyncError(e).code === 'not_found') return null // deleted page: handled below
+      throw e
+    })
+    if (existing) return { externalId: existing, externalUrl: blockLink(page.url, existing), containerId: page.id }
   }
   page ??= await createSourcePage(client, dataSourceId, schema, c)
   const append = (pageId: string) =>
@@ -208,14 +233,17 @@ export async function appendCapture(
   try {
     res = await append(page.id)
   } catch (e) {
-    // The page may have been deleted in Notion since we cached it.
-    if (toSyncError(e).code !== 'not_found') throw e
+    // The page may have been deleted or archived in Notion since we cached it.
+    // The capture isn't lost: it falls back to the source's own row.
+    if (toSyncError(e).code !== 'not_found' && !/archived/i.test(String((e as Error).message))) throw e
     sourcePages.delete(`${dataSourceId}:${c.sourceId}`)
-    page = await createSourcePage(client, dataSourceId, schema, c)
+    page = (isTarget() ? await findSourcePage(client, dataSourceId, schema, c) : null) ??
+      (await createSourcePage(client, dataSourceId, schema, c))
     res = await append(page.id)
   }
   const blockId = res.results[0]?.id ?? page.id
-  if (schema.capturedProp) {
+  // "Last captured" only exists on rows of the library database; a chosen child page may not have it.
+  if (schema.capturedProp && !isTarget()) {
     await client.pages
       .update({
         page_id: page.id,
@@ -223,5 +251,5 @@ export async function appendCapture(
       })
       .catch((e) => console.warn('Could not update Last captured:', e instanceof Error ? e.message : e))
   }
-  return { externalId: blockId, externalUrl: blockLink(page.url, blockId) }
+  return { externalId: blockId, externalUrl: blockLink(page.url, blockId), containerId: page.id }
 }

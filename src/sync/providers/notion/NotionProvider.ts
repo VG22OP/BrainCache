@@ -1,5 +1,12 @@
-import type { Capture, ProviderConnection, Source } from '../../../knowledge/models'
-import { ProviderError, type Destination, type ExternalKnowledgeProvider } from '../../provider'
+import type { Capture, KnowledgeBlock, LibraryShape, ProviderConnection, Source } from '../../../knowledge/models'
+import {
+  ProviderError,
+  type Destination,
+  type ExternalKnowledgeProvider,
+  type KnowledgeReader,
+  type PushResult,
+  type RemotePage,
+} from '../../provider'
 
 /**
  * Notion provider. Calls go through the local API server, which holds the
@@ -13,10 +20,14 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { 'Content-Type': 'application/json', ...init?.headers },
     })
-  } catch (e) {
-    throw new ProviderError('Local server unreachable — is `npm run dev` running?', true)
+  } catch {
+    throw new ProviderError('Local server unreachable — is `npm run dev` running?', true, undefined, 'unreachable')
   }
-  const body = await res.json().catch(() => ({}))
+  const body = await res.json().catch(() => null)
+  // The dev proxy answers with an empty 5xx when the API server is down.
+  if (!body && res.status >= 500) {
+    throw new ProviderError('Local server unreachable — is `npm run dev` running?', true, undefined, 'unreachable')
+  }
   if (!res.ok) {
     throw new ProviderError(
       body.error ?? `HTTP ${res.status}`,
@@ -28,7 +39,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export const notionProvider: ExternalKnowledgeProvider = {
+const enc = encodeURIComponent
+
+export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
   id: 'notion',
   label: 'Notion',
 
@@ -57,12 +70,15 @@ export const notionProvider: ExternalKnowledgeProvider = {
   pushCapture(capture: Capture, source: Source | undefined, conn: ProviderConnection, opts) {
     if (!conn.destination) throw new ProviderError('No Notion destination selected', false, undefined, 'no_destination')
     const page = capture.locator.kind === 'pdf' ? capture.locator.page : undefined
-    return api('/captures', {
+    // A chosen Knowledge Page from this provider; otherwise the server uses the source's own row.
+    const target = capture.knowledgePageId?.startsWith('notion:') ? capture.knowledgePageId.slice('notion:'.length) : undefined
+    return api<PushResult>('/captures', {
       method: 'POST',
       body: JSON.stringify({
         dataSourceId: conn.destination.id,
         schema: conn.destination.meta,
         checkExisting: opts.isRetry,
+        targetPageId: target,
         capture: {
           id: capture.id,
           text: capture.text,
@@ -74,5 +90,33 @@ export const notionProvider: ExternalKnowledgeProvider = {
         },
       }),
     })
+  },
+
+  // ---------- KnowledgeReader ----------
+
+  describeLibrary(libraryId) {
+    return api<LibraryShape>(`/libraries/${enc(libraryId)}/shape`)
+  },
+
+  listPages(libraryId, opts) {
+    const q = new URLSearchParams()
+    if (opts.editedAfter) q.set('editedAfter', String(opts.editedAfter))
+    if (opts.cursor) q.set('cursor', opts.cursor)
+    if (opts.groupProp) q.set('groupProp', opts.groupProp)
+    if (opts.parentProp) q.set('parentProp', opts.parentProp)
+    if (opts.sourceIdProp) q.set('sourceIdProp', opts.sourceIdProp)
+    return api<{ pages: RemotePage[]; nextCursor?: string }>(`/libraries/${enc(libraryId)}/pages?${q}`)
+  },
+
+  async listChildren(pageExternalId) {
+    return (await api<{ results: RemotePage[] }>(`/pages/${enc(pageExternalId)}/children`)).results
+  },
+
+  getPage(pageExternalId) {
+    return api<{ page: RemotePage; blocks: KnowledgeBlock[]; truncated: boolean }>(`/pages/${enc(pageExternalId)}`)
+  },
+
+  async getBlockChildren(blockId) {
+    return (await api<{ results: KnowledgeBlock[] }>(`/blocks/${enc(blockId)}/children`)).results
   },
 }

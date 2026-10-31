@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CanvasView from './canvas/CanvasView.vue'
 import Toolbar from './ui/Toolbar.vue'
 import NotionPanel from './ui/NotionPanel.vue'
@@ -11,10 +11,15 @@ import { syncService } from './sync/syncService'
 import { getObjectType } from './canvas/registry'
 import { organize } from './layout/organize'
 import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
+import KnowledgeSidebar from './ui/knowledge/KnowledgeSidebar.vue'
+import PageReader from './ui/knowledge/PageReader.vue'
+import { useLibrary } from './knowledge/library'
+import type { Capture, ID } from './knowledge/models'
 
 const ws = useWorkspace()
 const view = useCanvasView()
 const notes = useNotesMode()
+const lib = useLibrary()
 const ready = ref(false)
 const showNotion = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -25,17 +30,93 @@ onMounted(async () => {
     await ws.load()
     if (ws.canvas) view.setCamera(ws.canvas.camera)
     await syncService.init()
+    // Cached library renders now; Notion is asked in the background.
+    await lib.init()
   } catch (e) {
     ws.error = `Could not open your workspace: ${e instanceof Error ? e.message : String(e)}`
   }
   ready.value = true
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('hashchange', syncRoute)
+  syncRoute()
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('hashchange', syncRoute)
+})
+
+// ---------- Routing: #/page/<id> shows the reader; anything else, the canvas ----------
+// The canvas stays mounted underneath, so PDFs never reload when switching.
+let inAppDepth = 0
+const pageHints = new Map<ID, { title?: string }>()
+
+function syncRoute() {
+  const m = location.hash.match(/^#\/page\/(.+)$/)
+  if (m) {
+    const id = decodeURIComponent(m[1])
+    if (id !== lib.openPageId) void lib.openPage(id, pageHints.get(id))
+  } else if (lib.openPageId) lib.closePage()
+}
+
+function openPage(id: ID, title?: string) {
+  if (title) pageHints.set(id, { title })
+  showNotion.value = false
+  inAppDepth++
+  location.hash = `#/page/${encodeURIComponent(id)}`
+}
+
+// The reader can also close on its own (library switched); drop the stale URL.
+watch(
+  () => lib.openPageId,
+  (id) => {
+    if (!id && location.hash.startsWith('#/page/')) {
+      inAppDepth = 0
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+  },
+)
+
+function openCanvas() {
+  if (!lib.openPageId) return
+  inAppDepth = 0
+  location.hash = ''
+}
+
+function back() {
+  if (inAppDepth > 1) {
+    inAppDepth--
+    history.back()
+  } else openCanvas()
+}
+
+/** Close the reader and bring a canvas object into view. */
+function focusObject(objectId: ID) {
+  openCanvas()
+  const o = ws.objects.get(objectId)
+  if (!o) return
+  ws.bringToFront(o.id)
+  view.fitBounds({ x: o.x, y: o.y, w: o.w, h: o.h })
+}
+
+/** From a capture in the reader to its exact place in the source PDF. */
+function jumpToCapture(c: Capture) {
+  const pdf = [...ws.objects.values()].find((o) => o.type === 'pdf' && o.data.sourceId === c.sourceId)
+  if (!pdf) {
+    ws.error = `“${c.sourceName}” isn’t on the canvas.`
+    return
+  }
+  focusObject(pdf.id)
+  notes.revealCapture(c.sourceId, c.locator)
+}
 
 function onKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   if (t.closest('input, textarea, [contenteditable]')) return
+  if (e.key === 'Escape' && lib.openPageId && !showNotion.value) {
+    back()
+    return
+  }
+  if (lib.openPageId) return // canvas shortcuts don't apply while reading
   if (e.key === 'Escape') {
     if (notes.anchor) notes.clearAnchor()
     else if (notes.enabled) notes.setEnabled(false)
@@ -113,7 +194,13 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
 </script>
 
 <template>
-  <div class="app" :class="{ 'notes-on': notes.enabled }">
+  <div class="app" :class="{ 'notes-on': notes.enabled && !lib.openPageId }">
+    <KnowledgeSidebar
+      @open-page="openPage"
+      @open-canvas="openCanvas"
+      @open-settings="showNotion = !showNotion"
+    />
+    <main class="main">
     <CanvasView @drop-files="addPdfFiles">
       <div v-if="empty" class="empty">
         <strong>Your canvas is empty</strong>
@@ -123,15 +210,23 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     </CanvasView>
 
     <Toolbar
+      v-show="!lib.openPageId"
       @add-pdf="fileInput?.click()"
       @add-note="addNote"
       @organize="runOrganize"
       @fit="fit"
       @toggle-notion="showNotion = !showNotion"
     />
+    <PageReader
+      v-if="lib.openPageId"
+      @back="back"
+      @open-page="openPage"
+      @open-on-canvas="focusObject"
+      @jump="jumpToCapture"
+    />
     <NotionPanel v-if="showNotion" @close="showNotion = false" />
 
-    <div v-if="notes.enabled" class="hint">
+    <div v-if="notes.enabled && !lib.openPageId" class="hint">
       <template v-if="notes.capturing">Capturing…</template>
       <template v-else-if="notes.anchor">Start set. <b>Shift-click</b> where the passage ends · Esc to cancel</template>
       <template v-else>Notes Mode: <b>click</b> where a passage starts, then <b>Shift-click</b> where it ends</template>
@@ -145,6 +240,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
 
     <FpsMeter v-if="view.showFps" />
     <input ref="fileInput" type="file" accept="application/pdf,.pdf" multiple hidden @change="onFilePicked" />
+    </main>
   </div>
 </template>
 
@@ -152,6 +248,14 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
 .app {
   position: fixed;
   inset: 0;
+  display: flex;
+}
+/* The canvas area: toolbar, reader and overlays are positioned inside it. */
+.main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 .app.notes-on::after {
   content: '';

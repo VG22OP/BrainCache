@@ -22,6 +22,8 @@ export async function captureSelection(adapter: CaptureAdapter, sel: ResolvedSel
     sourceName: source.name,
     locator: sel.locator,
     canvasId: ws.canvas.id,
+    // The source's chosen Knowledge Page; unset = its own page, linked once synced.
+    ...(source.knowledgePageId ? { knowledgePageId: source.knowledgePageId } : {}),
     createdAt: Date.now(),
   }
 

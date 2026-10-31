@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { syncService, getProvider } from '../sync/syncService'
 import type { Destination } from '../sync/provider'
+import { useLibrary } from '../knowledge/library'
+import KnowledgeIcon from './knowledge/KnowledgeIcon.vue'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -69,13 +71,29 @@ async function search() {
 async function choose(d: Destination) {
   const prepared = await run(() => provider.prepareDestination(d.id))
   if (!prepared) return
+  const same = conn.value?.destination?.id === d.id
   await syncService.saveConnection({
     providerId: 'notion',
     accountName: conn.value?.accountName ?? 'Notion',
-    destination: { id: d.id, title: prepared.title, meta: prepared.meta },
+    destination: { id: d.id, title: prepared.title, meta: prepared.meta, icon: d.icon },
+    // A different library starts with fresh display/refresh state.
+    ...(same && conn.value?.library ? { library: conn.value.library } : {}),
     cachedAt: Date.now(),
   })
   choosing.value = false
+}
+
+// ---------- Library folders ----------
+const lib = useLibrary()
+const shape = computed(() => conn.value?.library?.shape)
+/** '' = automatic, '-' = no folders, otherwise a property name. */
+const folderChoice = computed(() => {
+  const g = conn.value?.library?.groupProp
+  return g === undefined ? '' : g === null ? '-' : g
+})
+function onFolderChoice(e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  void lib.setGroupProp(v === '' ? undefined : v === '-' ? null : v)
 }
 
 async function disconnect() {
@@ -98,7 +116,7 @@ onMounted(refreshStatus)
 <template>
   <div class="panel" @pointerdown.stop>
     <header>
-      <strong>Notion</strong>
+      <strong>Knowledge provider · Notion</strong>
       <button class="x" @click="emit('close')">×</button>
     </header>
 
@@ -120,7 +138,7 @@ onMounted(refreshStatus)
 
     <!-- Destination picker -->
     <section v-else-if="choosing">
-      <p class="muted">Choose the database captures go to. Each PDF gets one page there, and every capture is added to it as a bullet point. BrainCache adds the Source ID and Last captured properties if they're missing.</p>
+      <p class="muted">Choose your <b>Knowledge Library</b>: the database shown in the sidebar and where captures go. Each PDF gets a page there (or the page you pick), and each capture is added to it as a bullet point. BrainCache adds the Source ID and Last captured properties if they're missing.</p>
       <form @submit.prevent="search">
         <input v-model="query" placeholder="Search databases…" />
         <button :disabled="busy">Search</button>
@@ -131,9 +149,10 @@ onMounted(refreshStatus)
           <b>•••</b> (top right) → <b>Connections</b> → add your integration, then search again.
         </li>
         <li v-for="d in destinations ?? []" :key="d.id">
-          <button :disabled="busy" @click="choose(d)">
-            <span>{{ d.title }}</span>
-            <small v-if="d.subtitle">{{ d.subtitle }}</small>
+          <button :disabled="busy" :class="{ selected: conn?.destination?.id === d.id }" @click="choose(d)">
+            <span class="dest"><KnowledgeIcon :icon="d.icon" kind="library" />{{ d.title }}</span>
+            <small v-if="conn?.destination?.id === d.id">Current library</small>
+            <small v-else-if="d.subtitle">{{ d.subtitle }}</small>
           </button>
         </li>
       </ul>
@@ -142,10 +161,19 @@ onMounted(refreshStatus)
 
     <!-- Connected -->
     <section v-else-if="conn?.destination">
-      <p>
-        Syncing to <b>{{ conn.destination.title }}</b>
-        <span class="muted">· {{ conn.accountName }}</span>
+      <p class="dest">
+        <KnowledgeIcon :icon="conn.destination.icon" kind="library" />
+        <span>Library: <b>{{ conn.destination.title }}</b> <span class="muted">· {{ conn.accountName }}</span></span>
       </p>
+      <label class="field">
+        <span>Folders in the sidebar</span>
+        <select :value="folderChoice" :disabled="lib.refreshing" @change="onFolderChoice">
+          <option value="">Automatic{{ lib.groupProp ? ` (${lib.groupProp})` : shape?.parentProp ? ` (${shape.parentProp})` : '' }}</option>
+          <option value="-">No folders</option>
+          <option v-for="g in shape?.groupCandidates ?? []" :key="g.name" :value="g.name">{{ g.name }}</option>
+        </select>
+      </label>
+      <p v-if="shape?.parentProp" class="muted small">Nested by “{{ shape.parentProp }}” (sub-items).</p>
       <p class="muted small">
         {{ counts.pending }} queued · {{ counts.failed }} failed
         <span v-if="!syncService.state.serverReachable"> · local server unreachable</span>
@@ -155,7 +183,7 @@ onMounted(refreshStatus)
       <div class="row">
         <button v-if="counts.failed" :disabled="busy" @click="syncService.retryAllFailed()">Retry failed</button>
         <button :disabled="busy" @click="syncEarlier">Sync earlier captures</button>
-        <button :disabled="busy" @click="openPicker">Change database</button>
+        <button :disabled="busy" @click="openPicker">Change library</button>
         <button class="danger" :disabled="busy" @click="disconnect">Disconnect</button>
       </div>
       <p v-if="info" class="muted small">{{ info }}</p>
@@ -273,6 +301,32 @@ button.link {
 }
 .list .empty {
   line-height: 1.45;
+}
+.dest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.list button.selected {
+  border-color: var(--accent);
+}
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--text-2);
+}
+.field select {
+  min-width: 0;
+  max-width: 180px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
 }
 .list small {
   color: var(--text-3);

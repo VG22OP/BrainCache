@@ -54,6 +54,8 @@ export interface Source {
   pageCount: number
   lastPage: number
   createdAt: number
+  /** Default Knowledge Page this source's captures go to (KnowledgePage.id). */
+  knowledgePageId?: ID
 }
 
 export interface StoredFile {
@@ -95,7 +97,104 @@ export interface Capture {
   canvasId: ID
   /** Note card showing this capture on the canvas, if there is one. */
   canvasObjectId?: ID
+  /** Knowledge Page the capture belongs to (KnowledgePage.id), once known. */
+  knowledgePageId?: ID
   createdAt: number
+}
+
+// ---------- Knowledge library (local cache of a provider's pages) ----------
+// A projection of external knowledge: pages live in a provider (Notion), this
+// is what we last saw, so the sidebar renders instantly and works offline.
+
+export interface KnowledgePage {
+  id: ID // `${providerId}:${externalId}`
+  providerId: string
+  externalId: string
+  libraryId: string // provider library (e.g. Notion data source) it belongs to
+  parentId: ID | null // KnowledgePage.id of its parent page, null at the top
+  group: string | null // folder from the library's grouping property (top-level pages)
+  title: string
+  icon?: string // emoji, or an image URL
+  url?: string
+  /** Source this page holds captures for, when the provider records one. */
+  linkedSourceId?: ID
+  hasChildren?: boolean // undefined until its children were looked up
+  childrenLoadedAt?: number
+  /** Found inside another page (not a row of the library itself). */
+  nested?: boolean
+  editedAt: number
+  syncedAt: number
+}
+
+export interface RichSpan {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  strike?: boolean
+  underline?: boolean
+  code?: boolean
+  href?: string
+}
+
+export type KnowledgeBlockType =
+  | 'paragraph'
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'bulleted'
+  | 'numbered'
+  | 'todo'
+  | 'quote'
+  | 'callout'
+  | 'code'
+  | 'divider'
+  | 'toggle'
+  | 'image'
+  | 'childPage'
+  | 'unsupported'
+
+/** Provider-neutral, read-only block for the page reader. */
+export interface KnowledgeBlock {
+  id: string
+  type: KnowledgeBlockType
+  text?: RichSpan[]
+  checked?: boolean
+  language?: string
+  icon?: string
+  url?: string // image src, or link to the original block
+  title?: string // child page title / unsupported block's type
+  pageId?: string // child page external id
+  hasChildren?: boolean
+  children?: KnowledgeBlock[] // undefined + hasChildren = load on demand
+}
+
+export interface KnowledgeContent {
+  pageId: ID // KnowledgePage.id
+  libraryId?: string // library it was opened from (scopes the Recent list)
+  // Kept here too: pages opened from a link may not be in the library tree.
+  title: string
+  icon?: string
+  url?: string
+  blocks: KnowledgeBlock[]
+  editedAt: number // page's edit time when fetched; newer means refetch
+  fetchedAt: number
+  openedAt: number
+}
+
+export interface LibraryShape {
+  /** Properties pages can be grouped into folders by. */
+  groupCandidates: { name: string; type: string }[]
+  /** Self-relation giving a true parent/child tree (Notion "Parent item"). */
+  parentProp: string | null
+}
+
+/** Display + refresh state of the selected library, stored with the connection. */
+export interface LibraryState {
+  shape?: LibraryShape
+  /** null = no folders; undefined = automatic. */
+  groupProp?: string | null
+  syncedAt?: number
+  fullSyncedAt?: number
 }
 
 // ---------- External sync ----------
@@ -123,6 +222,9 @@ export interface ProviderConnection {
     id: string
     title: string
     meta: Record<string, unknown> // provider-specific cached schema info
+    icon?: string
   }
+  /** The destination doubles as the Knowledge Library shown in the sidebar. */
+  library?: LibraryState
   cachedAt: number
 }

@@ -202,6 +202,21 @@ export const useWorkspace = defineStore('workspace', () => {
     persist(db.sources.update(sourceId, { lastPage: page }), 'Could not save page')
   }
 
+  /** Default Knowledge Page for a source's captures; undefined = the source's own page. */
+  function setSourceKnowledgePage(sourceId: ID, knowledgePageId: ID | undefined) {
+    const s = sources.get(sourceId)
+    if (!s || s.knowledgePageId === knowledgePageId) return
+    sources.set(sourceId, { ...s, knowledgePageId })
+    persist(db.sources.update(sourceId, { knowledgePageId }), 'Could not save the capture destination')
+  }
+
+  function setCaptureKnowledgePage(captureId: ID, knowledgePageId: ID) {
+    const c = captures.get(captureId)
+    if (!c || c.knowledgePageId === knowledgePageId) return
+    captures.set(captureId, { ...c, knowledgePageId })
+    persist(db.captures.update(captureId, { knowledgePageId }), 'Could not link the capture')
+  }
+
   async function getSourceFile(sourceId: ID): Promise<Blob> {
     const s = sources.get(sourceId)
     if (!s) throw new Error('Unknown source')
@@ -228,6 +243,8 @@ export const useWorkspace = defineStore('workspace', () => {
     rollbackCapture,
     removeObject,
     setSourceLastPage,
+    setSourceKnowledgePage,
+    setCaptureKnowledgePage,
     getSourceFile,
   }
 })

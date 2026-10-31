@@ -3,6 +3,8 @@ import type {
   Canvas,
   CanvasObject,
   Capture,
+  KnowledgeContent,
+  KnowledgePage,
   ProviderConnection,
   Source,
   StoredFile,
@@ -17,6 +19,8 @@ class BrainCacheDB extends Dexie {
   captures!: Table<Capture, string>
   syncRecords!: Table<SyncRecord, string>
   connections!: Table<ProviderConnection, string>
+  knowledgePages!: Table<KnowledgePage, string>
+  knowledgeContent!: Table<KnowledgeContent, string>
 
   constructor() {
     super('braincache')
@@ -28,6 +32,11 @@ class BrainCacheDB extends Dexie {
       captures: 'id, sourceId, canvasId, createdAt',
       syncRecords: 'id, captureId, providerId, status, nextAttemptAt',
       connections: 'providerId',
+    })
+    // v2: local cache of the Knowledge Library (sidebar tree + opened pages).
+    this.version(2).stores({
+      knowledgePages: 'id, libraryId, parentId, [libraryId+parentId], editedAt',
+      knowledgeContent: 'pageId, openedAt',
     })
   }
 }
