@@ -101,7 +101,7 @@ const notice = computed(() => {
 
         <h1 class="title">
           <KnowledgeIcon v-if="meta?.icon" :icon="meta.icon" class="title-icon" />
-          {{ meta?.title }}
+          <span class="title-text">{{ meta?.title }}</span>
         </h1>
 
         <div v-if="!blocks && lib.contentLoading" class="skeleton" aria-label="Loading page">
@@ -244,6 +244,10 @@ svg {
   font-size: 2em;
   line-height: 1.2;
   letter-spacing: -0.02em;
+}
+.title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .title-icon {
   width: 32px;
