@@ -177,8 +177,6 @@ const contentObject = computed<CanvasObject>(() =>
 )
 
 function onClose() {
-  const isCapture = props.object.type === 'note' && props.object.data.captureId
-  if (isCapture && !confirm('Delete this capture from your knowledge base? (Already-synced copies in Notion are kept.)')) return
   ws.removeObject(props.object.id)
 }
 </script>

@@ -19,11 +19,15 @@ const info = ref<string | null>(null)
 const counts = computed(() => {
   let failed = 0
   let pending = 0
+  // Most recent failure reason: captures have no card on the canvas to show it.
+  let lastError: { at: number; message: string } | null = null
   for (const r of syncService.state.records.values()) {
-    if (r.status === 'failed') failed++
-    else if (r.status === 'pending' || r.status === 'syncing') pending++
+    if (r.status === 'failed') {
+      failed++
+      if (r.lastError && (!lastError || r.updatedAt > lastError.at)) lastError = { at: r.updatedAt, message: r.lastError }
+    } else if (r.status === 'pending' || r.status === 'syncing') pending++
   }
-  return { failed, pending }
+  return { failed, pending, lastError: lastError?.message }
 })
 
 async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -116,7 +120,7 @@ onMounted(refreshStatus)
 
     <!-- Destination picker -->
     <section v-else-if="choosing">
-      <p class="muted">Choose the database captures go to. BrainCache adds the Source, Page, Captured and Capture ID properties if they're missing.</p>
+      <p class="muted">Choose the database captures go to. Each PDF gets one page there, and every capture is added to it as a bullet point. BrainCache adds the Source ID and Last captured properties if they're missing.</p>
       <form @submit.prevent="search">
         <input v-model="query" placeholder="Search databases…" />
         <button :disabled="busy">Search</button>
@@ -147,6 +151,7 @@ onMounted(refreshStatus)
         <span v-if="!syncService.state.serverReachable"> · local server unreachable</span>
         <span v-if="syncService.state.reconnectNeeded.has('notion')"> · reconnect needed</span>
       </p>
+      <p v-if="counts.failed && counts.lastError" class="error">{{ counts.lastError }}</p>
       <div class="row">
         <button v-if="counts.failed" :disabled="busy" @click="syncService.retryAllFailed()">Retry failed</button>
         <button :disabled="busy" @click="syncEarlier">Sync earlier captures</button>

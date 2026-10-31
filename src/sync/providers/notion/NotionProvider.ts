@@ -66,6 +66,7 @@ export const notionProvider: ExternalKnowledgeProvider = {
         capture: {
           id: capture.id,
           text: capture.text,
+          sourceId: capture.sourceId,
           sourceName: source?.name ?? capture.sourceName,
           sourceType: capture.sourceType,
           page,

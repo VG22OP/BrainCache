@@ -93,7 +93,8 @@ export interface Capture {
   sourceName: string
   locator: Locator
   canvasId: ID
-  canvasObjectId: ID
+  /** Note card showing this capture on the canvas, if there is one. */
+  canvasObjectId?: ID
   createdAt: number
 }
 

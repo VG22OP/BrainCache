@@ -164,35 +164,31 @@ export const useWorkspace = defineStore('workspace', () => {
     putObject({ ...o, data: { ...o.data, text } })
   }
 
-  /** Called by the capture engine: memory first, then one DB transaction. */
-  function addCaptureWithNote(capture: Capture, note: NoteObject) {
-    note.z = ++topZ
+  /** Called by the capture engine: memory first, then the DB. */
+  function addCapture(capture: Capture) {
     captures.set(capture.id, capture)
-    objects.set(note.id, note)
-    return db.transaction('rw', db.captures, db.objects, async () => {
-      await db.captures.put(capture)
-      await db.objects.put(note)
-    })
+    return db.captures.put(capture)
   }
 
-  function rollbackCapture(captureId: ID, noteId: ID) {
+  function rollbackCapture(captureId: ID) {
     captures.delete(captureId)
-    objects.delete(noteId)
   }
 
+  /**
+   * Removes an object from the canvas. A capture's note card is only a view of
+   * the capture, so the capture itself (highlight, Notion copy) is kept.
+   */
   function removeObject(id: ID) {
     const o = objects.get(id)
     if (!o) return
     objects.delete(id)
-    const captureId = o.type === 'note' ? o.data.captureId : undefined
-    if (captureId) captures.delete(captureId)
+    const capture = o.type === 'note' && o.data.captureId ? captures.get(o.data.captureId) : undefined
+    const detached = capture ? { ...capture, canvasObjectId: undefined } : undefined
+    if (detached) captures.set(detached.id, detached)
     persist(
-      db.transaction('rw', db.objects, db.captures, db.syncRecords, async () => {
+      db.transaction('rw', db.objects, db.captures, async () => {
         await db.objects.delete(id)
-        if (captureId) {
-          await db.captures.delete(captureId)
-          await db.syncRecords.where('captureId').equals(captureId).delete()
-        }
+        if (detached) await db.captures.put(detached)
       }),
       'Could not delete object',
     )
@@ -228,7 +224,7 @@ export const useWorkspace = defineStore('workspace', () => {
     addPdf,
     addNote,
     updateNoteText,
-    addCaptureWithNote,
+    addCapture,
     rollbackCapture,
     removeObject,
     setSourceLastPage,

@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Client } from '@notionhq/client'
 import {
-  createCapturePage,
-  findExisting,
+  appendCapture,
+  isCurrentSchema,
   listDataSources,
   makeClient,
   prepareDataSource,
@@ -100,17 +100,17 @@ app.post('/api/notion/captures', async (c) => {
     capture: CaptureDTO
   }>()
   let schema = body.schema
-  if (body.checkExisting) {
-    const existing = await findExisting(client, body.dataSourceId, schema, body.capture.id)
-    if (existing) return c.json(existing)
-  }
+  // A schema cached before captures were grouped per source lacks the new properties.
+  const stale = !isCurrentSchema(schema)
+  if (stale) schema = (await prepareDataSource(client, body.dataSourceId)).meta
   try {
-    return c.json(await createCapturePage(client, body.dataSourceId, schema, body.capture))
+    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, !!body.checkExisting)
+    return c.json(stale ? { ...res, meta: schema } : res)
   } catch (e) {
     // The database's properties may have been renamed in Notion since we cached them.
     if (toSyncError(e).code !== 'validation_error') throw e
     schema = (await prepareDataSource(client, body.dataSourceId)).meta
-    const res = await createCapturePage(client, body.dataSourceId, schema, body.capture)
+    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, true)
     return c.json({ ...res, meta: schema })
   }
 })

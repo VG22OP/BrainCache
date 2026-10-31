@@ -2,16 +2,15 @@ import { Client, APIResponseError, isNotionClientError } from '@notionhq/client'
 
 export interface NotionSchema {
   titleProp: string
-  sourceProp: string | null
-  pageProp: string | null
+  sourceIdProp: string | null
   capturedProp: string | null
-  captureIdProp: string | null
   [k: string]: unknown
 }
 
 export interface CaptureDTO {
   id: string
   text: string
+  sourceId: string
   sourceName: string
   sourceType: string
   page?: number
@@ -75,11 +74,10 @@ export async function listDataSources(client: Client, query: string) {
   })
 }
 
+// One database row per source (PDF); its captures are bullet points inside it.
 const WANTED = {
-  sourceProp: { name: 'Source', type: 'rich_text' },
-  pageProp: { name: 'Page', type: 'number' },
-  capturedProp: { name: 'Captured', type: 'date' },
-  captureIdProp: { name: 'Capture ID', type: 'rich_text' },
+  sourceIdProp: { name: 'Source ID', type: 'rich_text' },
+  capturedProp: { name: 'Last captured', type: 'date' },
 } as const
 
 /**
@@ -110,12 +108,15 @@ export async function prepareDataSource(client: Client, id: string): Promise<{ t
     title: plain((ds as unknown as { title?: Array<{ plain_text: string }> }).title) || 'Untitled database',
     meta: {
       titleProp,
-      sourceProp: match('sourceProp'),
-      pageProp: match('pageProp'),
+      sourceIdProp: match('sourceIdProp'),
       capturedProp: match('capturedProp'),
-      captureIdProp: match('captureIdProp'),
     },
   }
+}
+
+/** Schemas cached by older versions (one page per capture) lack these keys. */
+export function isCurrentSchema(s: Partial<NotionSchema> | undefined): s is NotionSchema {
+  return !!s && typeof s.titleProp === 'string' && 'sourceIdProp' in s
 }
 
 function chunk(text: string, size = 1900) {
@@ -124,39 +125,103 @@ function chunk(text: string, size = 1900) {
   return out.length ? out : ['']
 }
 
-export async function findExisting(client: Client, dataSourceId: string, schema: NotionSchema, captureId: string) {
-  if (!schema.captureIdProp) return null
+const blockLink = (pageUrl: string | undefined, blockId: string) =>
+  pageUrl ? `${pageUrl}#${blockId.replace(/-/g, '')}` : undefined
+
+// `${dataSourceId}:${sourceId}` → that source's page. Saves a query per capture.
+const sourcePages = new Map<string, { id: string; url?: string }>()
+
+async function findSourcePage(client: Client, dataSourceId: string, schema: NotionSchema, c: CaptureDTO) {
+  const key = `${dataSourceId}:${c.sourceId}`
+  const cached = sourcePages.get(key)
+  if (cached) return cached
   const res = await client.dataSources.query({
     data_source_id: dataSourceId,
-    filter: { property: schema.captureIdProp, rich_text: { equals: captureId } },
+    filter: schema.sourceIdProp
+      ? { property: schema.sourceIdProp, rich_text: { equals: c.sourceId } }
+      : { property: schema.titleProp, title: { equals: c.sourceName.slice(0, 1900) } },
     page_size: 1,
   })
-  const page = res.results[0] as { id: string; url?: string } | undefined
-  return page ? { externalId: page.id, externalUrl: page.url } : null
+  const hit = res.results[0] as { id: string; url?: string } | undefined
+  if (!hit) return null
+  const page = { id: hit.id, url: hit.url }
+  sourcePages.set(key, page)
+  return page
 }
 
-export async function createCapturePage(client: Client, dataSourceId: string, schema: NotionSchema, c: CaptureDTO) {
-  const title = c.text.length > 90 ? `${c.text.slice(0, 87).trimEnd()}…` : c.text
+async function createSourcePage(client: Client, dataSourceId: string, schema: NotionSchema, c: CaptureDTO) {
   const properties: Record<string, unknown> = {
-    [schema.titleProp]: { title: [{ text: { content: title } }] },
+    [schema.titleProp]: { title: [{ text: { content: c.sourceName.slice(0, 1900) } }] },
   }
-  if (schema.sourceProp) properties[schema.sourceProp] = { rich_text: [{ text: { content: c.sourceName.slice(0, 1900) } }] }
-  if (schema.pageProp && c.page != null) properties[schema.pageProp] = { number: c.page }
-  if (schema.capturedProp) properties[schema.capturedProp] = { date: { start: new Date(c.createdAt).toISOString() } }
-  if (schema.captureIdProp) properties[schema.captureIdProp] = { rich_text: [{ text: { content: c.id } }] }
-
-  const citation = c.page != null ? `${c.sourceName}, p. ${c.page}` : c.sourceName
-  const page = await client.pages.create({
+  if (schema.sourceIdProp) properties[schema.sourceIdProp] = { rich_text: [{ text: { content: c.sourceId } }] }
+  const created = (await client.pages.create({
     parent: { type: 'data_source_id', data_source_id: dataSourceId },
     properties: properties as never,
-    children: [
-      { object: 'block', type: 'quote', quote: { rich_text: chunk(c.text).map((t) => ({ type: 'text', text: { content: t } })) } },
-      {
-        object: 'block',
-        type: 'paragraph',
-        paragraph: { rich_text: [{ type: 'text', text: { content: `— ${citation}` }, annotations: { italic: true, color: 'gray' } }] },
-      },
-    ],
-  })
-  return { externalId: page.id, externalUrl: (page as { url?: string }).url }
+  })) as { id: string; url?: string }
+  const page = { id: created.id, url: created.url }
+  sourcePages.set(`${dataSourceId}:${c.sourceId}`, page)
+  return page
+}
+
+function captureBullet(c: CaptureDTO) {
+  const rich: object[] = chunk(c.text).map((t) => ({ type: 'text', text: { content: t } }))
+  if (c.page != null) {
+    rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
+  }
+  return { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: rich } }
+}
+
+/** On a retry the earlier append may have landed without us hearing back; look for the same quote. */
+async function findExistingBullet(client: Client, pageId: string, c: CaptureDTO) {
+  const head = chunk(c.text)[0]
+  let cursor: string | undefined
+  do {
+    const res = await client.blocks.children.list({ block_id: pageId, start_cursor: cursor, page_size: 100 })
+    for (const b of res.results as Array<{ id: string; type?: string; bulleted_list_item?: { rich_text: Array<{ plain_text: string }> } }>) {
+      if (b.type === 'bulleted_list_item' && b.bulleted_list_item?.rich_text[0]?.plain_text === head) return b.id
+    }
+    cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined
+  } while (cursor)
+  return null
+}
+
+/**
+ * Append a capture as a bullet point on its source's page, creating that page
+ * the first time anything is captured from the source.
+ */
+export async function appendCapture(
+  client: Client,
+  dataSourceId: string,
+  schema: NotionSchema,
+  c: CaptureDTO,
+  checkExisting: boolean,
+) {
+  let page = await findSourcePage(client, dataSourceId, schema, c)
+  if (page && checkExisting) {
+    const existing = await findExistingBullet(client, page.id, c)
+    if (existing) return { externalId: existing, externalUrl: blockLink(page.url, existing) }
+  }
+  page ??= await createSourcePage(client, dataSourceId, schema, c)
+  const append = (pageId: string) =>
+    client.blocks.children.append({ block_id: pageId, children: [captureBullet(c)] as never })
+  let res
+  try {
+    res = await append(page.id)
+  } catch (e) {
+    // The page may have been deleted in Notion since we cached it.
+    if (toSyncError(e).code !== 'not_found') throw e
+    sourcePages.delete(`${dataSourceId}:${c.sourceId}`)
+    page = await createSourcePage(client, dataSourceId, schema, c)
+    res = await append(page.id)
+  }
+  const blockId = res.results[0]?.id ?? page.id
+  if (schema.capturedProp) {
+    await client.pages
+      .update({
+        page_id: page.id,
+        properties: { [schema.capturedProp]: { date: { start: new Date(c.createdAt).toISOString() } } } as never,
+      })
+      .catch((e) => console.warn('Could not update Last captured:', e instanceof Error ? e.message : e))
+  }
+  return { externalId: blockId, externalUrl: blockLink(page.url, blockId) }
 }
