@@ -144,8 +144,10 @@ function onWindowResize() {
   screenSize.value = { w: window.innerWidth, h: window.innerHeight }
 }
 function onMaximizedKey(e: KeyboardEvent) {
-  // Capture phase, before the app's Esc handling; a pending Notes Mode anchor wins.
-  if (e.key === 'Escape' && !notes.anchor) {
+  // Capture phase, before the app's Esc handling; a pending Notes Mode anchor
+  // or a focused field (e.g. the page number) gets Esc first.
+  const typing = (e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')
+  if (e.key === 'Escape' && !notes.anchor && !typing) {
     e.stopPropagation()
     maximized.value = false
   }

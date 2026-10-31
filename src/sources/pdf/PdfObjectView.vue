@@ -242,6 +242,36 @@ watch(
 function step(delta: number) {
   scrollToPage(Math.min(pageCount.value, Math.max(1, currentPage.value + delta)))
 }
+
+// ---------- Go to page ----------
+// While the field is being edited, scrolling must not overwrite what's typed.
+const pageDraft = ref<string | null>(null)
+const pageInvalid = ref(false)
+
+function goToPage(p: number) {
+  // Long smooth scrolls through a big book are slow; jump far, glide near.
+  const far = Math.abs(p - currentPage.value) > 3
+  scrollToPage(p, far ? 'instant' : 'smooth')
+}
+
+function onPageKey(e: KeyboardEvent) {
+  const input = e.target as HTMLInputElement
+  if (e.key === 'Enter') {
+    const p = Number(pageDraft.value ?? input.value)
+    if (!Number.isInteger(p) || p < 1 || p > pageCount.value) {
+      pageInvalid.value = true
+      setTimeout(() => (pageInvalid.value = false), 400)
+      input.select()
+      return
+    }
+    goToPage(p)
+    pageDraft.value = null
+    input.blur()
+  } else if (e.key === 'Escape') {
+    pageDraft.value = null
+    input.blur()
+  }
+}
 </script>
 
 <template>
@@ -282,7 +312,20 @@ function step(delta: number) {
       </div>
       <div class="pdf__nav" @pointerdown.stop>
         <button title="Previous page" @click="step(-1)">‹</button>
-        <span>{{ currentPage }} / {{ pageCount }}</span>
+        <label class="pdf__page" title="Go to page: type a number, press Enter">
+          <input
+            :class="{ invalid: pageInvalid }"
+            :value="pageDraft ?? currentPage"
+            :style="{ width: `${String(pageCount).length + 1}ch` }"
+            inputmode="numeric"
+            aria-label="Page number"
+            @focus="($event.target as HTMLInputElement).select()"
+            @input="pageDraft = ($event.target as HTMLInputElement).value.replace(/\D/g, '')"
+            @keydown.stop="onPageKey"
+            @blur="pageDraft = null"
+          />
+          <span>/ {{ pageCount }}</span>
+        </label>
         <button title="Next page" @click="step(1)">›</button>
       </div>
     </template>
@@ -338,8 +381,39 @@ function step(delta: number) {
 .pdf__nav button:hover {
   background: var(--hover);
 }
-.pdf__nav span {
+.pdf__page {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 0 4px;
+  cursor: text;
+}
+.pdf__page input {
+  min-width: 3ch;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  outline: none;
+}
+.pdf__page input:hover {
+  border-color: var(--border);
+}
+.pdf__page input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.pdf__page input.invalid {
+  border-color: var(--danger);
+  animation: shake 0.3s;
+}
+@keyframes shake {
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
 }
 .pdf__loading,
 .pdf__error {
