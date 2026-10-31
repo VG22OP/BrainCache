@@ -54,6 +54,11 @@ export interface ExternalKnowledgeProvider {
     conn: ProviderConnection,
     opts: { isRetry: boolean },
   ): Promise<PushResult>
+  /**
+   * Remove the external copy of a capture. Optional: providers that cannot
+   * delete keep the copy, and the local database remains the source of truth.
+   */
+  deleteCapture?(externalId: string): Promise<void>
 }
 
 /** A page as the provider reports it, before it's cached as a KnowledgePage. */

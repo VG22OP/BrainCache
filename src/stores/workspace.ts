@@ -13,6 +13,7 @@ import {
   type Source,
 } from '../knowledge/models'
 import { getObjectType } from '../canvas/registry'
+import { syncService } from '../sync/syncService'
 
 const DEFAULT_CANVAS_ID = 'default'
 
@@ -175,6 +176,26 @@ export const useWorkspace = defineStore('workspace', () => {
   }
 
   /**
+   * Delete a capture everywhere: its highlight, its note card if one exists,
+   * the local database row, and the external copy when it was already synced.
+   */
+  async function deleteCapture(captureId: ID) {
+    const capture = captures.get(captureId)
+    if (!capture) return
+    captures.delete(captureId)
+    if (capture.canvasObjectId) {
+      objects.delete(capture.canvasObjectId)
+      persist(db.objects.delete(capture.canvasObjectId), 'Could not delete note card')
+    }
+    const warning = await syncService.removeCapture(captureId).catch((e) => {
+      reportError('Could not remove the synced copy', e)
+      return null
+    })
+    await db.captures.delete(captureId).catch((e) => reportError('Could not delete capture', e))
+    if (warning) error.value = warning
+  }
+
+  /**
    * Removes an object from the canvas. A capture's note card is only a view of
    * the capture, so the capture itself (highlight, Notion copy) is kept.
    */
@@ -241,6 +262,7 @@ export const useWorkspace = defineStore('workspace', () => {
     updateNoteText,
     addCapture,
     rollbackCapture,
+    deleteCapture,
     removeObject,
     setSourceLastPage,
     setSourceKnowledgePage,

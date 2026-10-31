@@ -41,6 +41,8 @@ class SyncService {
   private wakeTimer: number | undefined
   private lastRequestAt = 0
   private pushedListeners: ((e: PushedEvent) => void)[] = []
+  /** Captures deleted while their push was in flight; clean up the external copy after it lands. */
+  private deleted = new Set<ID>()
 
   /** Notified after each successful push, e.g. to link captures to the page they landed in. */
   onPushed(fn: (e: PushedEvent) => void) {
@@ -134,6 +136,30 @@ class SyncService {
     for (const r of this.state.records.values()) if (r.status === 'failed') await this.retry(r.captureId)
   }
 
+  /**
+   * Forget a capture's outbox entry and, when it was already synced, remove
+   * its external copy. The local capture itself is deleted by the workspace.
+   */
+  async removeCapture(captureId: ID): Promise<string | null> {
+    this.deleted.add(captureId)
+    const rec = this.state.records.get(captureId)
+    this.state.records.delete(captureId)
+    if (!rec) return null
+    await db.syncRecords.delete(rec.id)
+    if (rec.status !== 'synced' || !rec.externalId) return null
+    const provider = getProvider(rec.providerId)
+    if (!provider.deleteCapture) {
+      return `The local capture was deleted, but ${provider.label} does not support removing its copy.`
+    }
+    try {
+      await provider.deleteCapture(rec.externalId)
+      return null
+    } catch (e) {
+      console.error('Could not delete the external capture', e)
+      return `The local capture was deleted, but ${provider.label} could not remove its copy.`
+    }
+  }
+
   private async update(r: SyncRecord, patch: Partial<SyncRecord>) {
     const next = { ...r, ...patch, updatedAt: Date.now() }
     this.state.records.set(next.captureId, next)
@@ -192,6 +218,16 @@ class SyncService {
     try {
       const res = await getProvider(rec.providerId).pushCapture(capture, source, conn, { isRetry: r.attempts > 0 })
       this.state.serverReachable = true
+      if (this.deleted.has(rec.captureId)) {
+        try {
+          await getProvider(rec.providerId).deleteCapture?.(res.externalId)
+        } catch (e) {
+          console.error('Could not delete the external capture', e)
+        }
+        await db.syncRecords.delete(rec.id)
+        this.state.records.delete(rec.captureId)
+        return
+      }
       if (res.meta && conn.destination) {
         await this.saveConnection({ ...conn, destination: { ...conn.destination, meta: res.meta }, cachedAt: Date.now() })
       }

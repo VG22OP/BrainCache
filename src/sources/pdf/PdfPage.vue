@@ -17,15 +17,19 @@ const props = defineProps<{
   active: boolean
   /** Extra bitmap multiplier for the canvas world zoom; 1 in full screen. */
   renderZoom: number
-  highlights: NormRect[]
+  /** Saved captures on this page, with their ids so they can be deleted. */
+  highlights: { id: string; rect: NormRect }[]
   flashRects: NormRect[]
   anchor: PdfPosition | null
+  /** Show delete buttons on saved highlights (Notes Mode). */
+  deletable: boolean
 }>()
 
 const emit = defineEmits<{
   ready: [page: number, pageEl: HTMLElement, textDivs: HTMLElement[]]
   teardown: [page: number]
   measured: [page: number, size: { width: number; height: number }]
+  'delete-capture': [captureId: string]
 }>()
 
 const MAX_CANVAS_PIXELS = 12_000_000
@@ -47,6 +51,18 @@ let textGeneration = 0
 
 const cssW = computed(() => props.size.width * props.scale)
 const cssH = computed(() => props.size.height * props.scale)
+
+/** One delete button per capture on this page, even when it spans several lines. */
+const deleteTargets = computed(() => {
+  const seen = new Set<string>()
+  const out: { id: string; rect: NormRect }[] = []
+  for (const h of props.highlights) {
+    if (seen.has(h.id)) continue
+    seen.add(h.id)
+    out.push(h)
+  }
+  return out
+})
 
 async function renderCanvas() {
   const gen = ++canvasGeneration
@@ -213,6 +229,10 @@ const pct = (r: NormRect) => ({
   width: `${r.w * 100}%`,
   height: `${r.h * 100}%`,
 })
+const deleteStyle = (r: NormRect) => ({
+  left: `${(r.x + r.w) * 100}%`,
+  top: `${r.y * 100}%`,
+})
 </script>
 
 <template>
@@ -224,10 +244,25 @@ const pct = (r: NormRect) => ({
   >
     <div ref="canvasHost" class="pdf-page__canvas" />
     <div class="pdf-page__marks">
-      <div v-for="(r, i) in highlights" :key="'h' + i" class="mark mark--saved" :style="pct(r)" />
+      <div v-for="(h, i) in highlights" :key="'h' + i" class="mark mark--saved" :style="pct(h.rect)" />
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
     </div>
     <div ref="textHost" class="pdf-page__text" />
+    <div v-if="deletable" class="pdf-page__deletes">
+      <button
+        v-for="h in deleteTargets"
+        :key="'d' + h.id"
+        type="button"
+        class="mark__delete"
+        :style="deleteStyle(h.rect)"
+        title="Delete capture"
+        aria-label="Delete capture"
+        @pointerdown.stop
+        @click.stop="emit('delete-capture', h.id)"
+      >
+        ×
+      </button>
+    </div>
     <div v-if="caret && anchor" class="caret" :style="pct(caret)" />
     <div v-if="error" class="pdf-page__error">{{ error }}</div>
     <div v-if="!active" class="pdf-page__num">{{ pageNumber }}</div>
@@ -272,6 +307,42 @@ const pct = (r: NormRect) => ({
   background: var(--capture-flash);
   animation: flash 1.2s ease-out forwards;
 }
+.pdf-page__deletes {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms, visibility 120ms;
+}
+.pdf-page:hover .pdf-page__deletes {
+  opacity: 1;
+  visibility: visible;
+}
+.mark__delete {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-sm);
+}
+.mark__delete:hover {
+  filter: brightness(1.1);
+}
+.mark__delete:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 @keyframes flash {
   0% {
     background: var(--capture-flash);
@@ -282,6 +353,7 @@ const pct = (r: NormRect) => ({
 }
 .caret {
   position: absolute;
+  z-index: 3;
   width: 2px !important;
   margin-left: -1px;
   background: var(--accent);
@@ -308,6 +380,7 @@ const pct = (r: NormRect) => ({
 .pdf-page__error {
   position: absolute;
   inset: 0;
+  z-index: 4;
   display: grid;
   place-items: center;
   color: #b3b3b3;

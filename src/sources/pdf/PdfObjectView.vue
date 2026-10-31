@@ -321,17 +321,21 @@ function onPageMeasured(p: number, size: { width: number; height: number }) {
 
 // ---------- Highlights ----------
 const savedRectsByPage = computed(() => {
-  const m = new Map<number, NormRect[]>()
+  const m = new Map<number, { id: string; rect: NormRect }[]>()
   for (const c of ws.captures.values()) {
     if (c.sourceId !== sourceId.value || c.locator.kind !== 'pdf') continue
     for (const r of c.locator.rects) {
       const list = m.get(r.page) ?? []
-      list.push(r.rect)
+      list.push({ id: c.id, rect: r.rect })
       m.set(r.page, list)
     }
   }
   return m
 })
+
+async function deleteCapture(captureId: string) {
+  await ws.deleteCapture(captureId)
+}
 
 const flashRectsByPage = computed(() => {
   const m = new Map<number, NormRect[]>()
@@ -473,10 +477,12 @@ function onPageKey(e: KeyboardEvent) {
           :highlights="savedRectsByPage.get(p) ?? []"
           :flash-rects="flashRectsByPage.get(p) ?? []"
           :anchor="anchorFor(p)"
+          :deletable="notes.enabled"
           :style="{ marginBottom: `${GAP}px` }"
           @ready="(pg, el, divs) => pageDom.set(pg, { pageEl: el, textDivs: divs })"
           @teardown="(pg) => pageDom.delete(pg)"
           @measured="onPageMeasured"
+          @delete-capture="deleteCapture"
         />
       </div>
       <PdfZoomControls

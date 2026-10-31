@@ -151,6 +151,12 @@ app.post('/api/notion/captures', async (c) => {
   }
 })
 
+app.delete('/api/notion/captures/:blockId', async (c) => {
+  const client = requireNotion()
+  await client.blocks.delete({ block_id: c.req.param('blockId') })
+  return c.json({ ok: true })
+})
+
 await loadToken()
 serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, () => {
   console.log(`BrainCache API on http://127.0.0.1:${PORT} (Notion ${notion ? 'connected' : 'not connected'})`)

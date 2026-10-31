@@ -92,6 +92,10 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
     })
   },
 
+  async deleteCapture(externalId) {
+    await api(`/captures/${enc(externalId)}`, { method: 'DELETE' })
+  },
+
   // ---------- KnowledgeReader ----------
 
   describeLibrary(libraryId) {
