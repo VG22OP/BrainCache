@@ -8,12 +8,14 @@ const props = defineProps<{
   doc: PDFDocumentProxy
   sourceId: string
   pageNumber: number
-  /** CSS px per PDF unit (fit-to-width). */
+  /** CSS px per PDF unit for layout and the text layer. */
   scale: number
+  /** CSS px per PDF unit for the canvas bitmap; trails `scale` while zooming. */
+  renderScale: number
   /** PDF-space page size. */
   size: { width: number; height: number }
   active: boolean
-  /** Settled canvas zoom; the bitmap is rendered sharp for it. */
+  /** Extra bitmap multiplier for the canvas world zoom; 1 in full screen. */
   renderZoom: number
   highlights: NormRect[]
   flashRects: NormRect[]
@@ -34,64 +36,115 @@ const textHost = ref<HTMLElement | null>(null)
 const caret = ref<NormRect | null>(null)
 const error = ref<string | null>(null)
 
-let renderTask: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null
+let canvasTask: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null
+let textTask: InstanceType<typeof pdfjs.TextLayer> | null = null
+let textTaskScale = 0
 const textLayer = shallowRef<InstanceType<typeof pdfjs.TextLayer> | null>(null)
 let textLayerScale = 0
-let renderedKey = ''
-let generation = 0
+let renderedCanvasKey = ''
+let canvasGeneration = 0
+let textGeneration = 0
 
 const cssW = computed(() => props.size.width * props.scale)
 const cssH = computed(() => props.size.height * props.scale)
 
-async function render() {
-  const gen = ++generation
+async function renderCanvas() {
+  const gen = ++canvasGeneration
+  let started: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null
   try {
     const page = await props.doc.getPage(props.pageNumber)
-    if (gen !== generation) return
+    if (gen !== canvasGeneration) return
     const base = page.getViewport({ scale: 1 })
     if (Math.abs(base.width - props.size.width) > 0.5 || Math.abs(base.height - props.size.height) > 0.5) {
       emit('measured', props.pageNumber, { width: base.width, height: base.height })
     }
-    const viewport = page.getViewport({ scale: props.scale })
 
+    const viewport = page.getViewport({ scale: props.renderScale })
     // Bitmap resolution follows the settled zoom so text stays crisp, capped by memory.
     let outputScale = (window.devicePixelRatio || 1) * Math.max(0.5, props.renderZoom)
     const maxScale = Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height))
     outputScale = Math.min(outputScale, maxScale)
-    const key = `${props.scale}:${outputScale.toFixed(3)}`
-    if (key !== renderedKey) {
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.floor(viewport.width * outputScale)
-      canvas.height = Math.floor(viewport.height * outputScale)
-      renderTask?.cancel()
-      renderTask = page.render({
-        canvas,
-        viewport,
-        transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined,
-      })
-      await renderTask.promise
-      renderTask = null
-      if (gen !== generation || !canvasHost.value) return
-      // Swap only when the new bitmap is ready: no blank flash while re-rendering.
-      canvasHost.value.replaceChildren(canvas)
-      renderedKey = key
-    }
+    const key = `${props.renderScale}:${outputScale.toFixed(3)}`
+    if (key === renderedCanvasKey) return
 
-    if (!textLayer.value || textLayerScale !== props.scale) {
-      const { content } = await getPageText(props.sourceId, props.pageNumber)
-      if (gen !== generation || !textHost.value) return
-      textLayer.value?.cancel()
-      textHost.value.replaceChildren()
-      const tl = new pdfjs.TextLayer({ textContentSource: content, container: textHost.value, viewport })
-      await tl.render()
-      if (gen !== generation) return
-      textLayer.value = tl
-      textLayerScale = props.scale
-      emit('ready', props.pageNumber, pageEl.value!, tl.textDivs)
-      updateCaret()
-    }
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.floor(viewport.width * outputScale)
+    canvas.height = Math.floor(viewport.height * outputScale)
+    canvasTask?.cancel()
+    started = page.render({
+      canvas,
+      viewport,
+      transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined,
+    })
+    canvasTask = started
+    await started.promise
+    canvasTask = null
+    if (gen !== canvasGeneration || !canvasHost.value) return
+    // Swap only when the new bitmap is ready: no blank flash while re-rendering.
+    canvasHost.value.replaceChildren(canvas)
+    renderedCanvasKey = key
     error.value = null
   } catch (e) {
+    if (canvasTask === started) canvasTask = null
+    if (e instanceof Error && e.name === 'RenderingCancelledException') return
+    console.error(e)
+    error.value = 'Could not render page'
+  }
+}
+
+async function renderText() {
+  // The current layer already matches; drop any stale in-flight render.
+  if (textLayer.value && textLayerScale === props.scale) {
+    if (textTask && textTaskScale !== props.scale) {
+      textGeneration++
+      textTask.cancel()
+      textTask = null
+      textTaskScale = 0
+    }
+    return
+  }
+  if (textTask && textTaskScale === props.scale) return
+
+  const gen = ++textGeneration
+  let started: InstanceType<typeof pdfjs.TextLayer> | null = null
+  try {
+    const page = await props.doc.getPage(props.pageNumber)
+    if (gen !== textGeneration) return
+    if (textLayer.value && textLayerScale === props.scale) return
+
+    const viewport = page.getViewport({ scale: props.scale })
+    const { content } = await getPageText(props.sourceId, props.pageNumber)
+    if (gen !== textGeneration || !textHost.value) return
+
+    textTask?.cancel()
+    // Render into a detached container, then swap: the old layer stays visible
+    // until the new one is ready, so zooming never blanks the text.
+    const container = document.createElement('div')
+    container.className = 'textLayer'
+    const tl = new pdfjs.TextLayer({ textContentSource: content, container, viewport })
+    started = tl
+    textTask = tl
+    textTaskScale = props.scale
+    await tl.render()
+    if (gen !== textGeneration || !textHost.value) {
+      tl.cancel()
+      return
+    }
+    textTask = null
+    textTaskScale = 0
+    const old = textLayer.value
+    textLayer.value = tl
+    textLayerScale = props.scale
+    textHost.value.replaceChildren(container)
+    old?.cancel()
+    emit('ready', props.pageNumber, pageEl.value!, tl.textDivs)
+    updateCaret()
+    error.value = null
+  } catch (e) {
+    if (textTask === started) {
+      textTask = null
+      textTaskScale = 0
+    }
     if (e instanceof Error && e.name === 'RenderingCancelledException') return
     console.error(e)
     error.value = 'Could not render page'
@@ -99,21 +152,32 @@ async function render() {
 }
 
 function teardown() {
-  generation++
-  renderTask?.cancel()
-  renderTask = null
+  canvasGeneration++
+  textGeneration++
+  canvasTask?.cancel()
+  canvasTask = null
+  textTask?.cancel()
+  textTask = null
+  textTaskScale = 0
   textLayer.value?.cancel()
   textLayer.value = null
   textLayerScale = 0
-  renderedKey = ''
+  renderedCanvasKey = ''
   canvasHost.value?.replaceChildren()
   textHost.value?.replaceChildren()
   emit('teardown', props.pageNumber)
 }
 
 watch(
-  () => [props.active, props.scale, props.renderZoom] as const,
-  ([active]) => (active ? render() : teardown()),
+  () => [props.active, props.scale, props.renderScale, props.renderZoom] as const,
+  ([active]) => {
+    if (!active) {
+      teardown()
+      return
+    }
+    void renderCanvas()
+    void renderText()
+  },
   { immediate: true },
 )
 
@@ -163,7 +227,7 @@ const pct = (r: NormRect) => ({
       <div v-for="(r, i) in highlights" :key="'h' + i" class="mark mark--saved" :style="pct(r)" />
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
     </div>
-    <div ref="textHost" class="textLayer" />
+    <div ref="textHost" class="pdf-page__text" />
     <div v-if="caret && anchor" class="caret" :style="pct(caret)" />
     <div v-if="error" class="pdf-page__error">{{ error }}</div>
     <div v-if="!active" class="pdf-page__num">{{ pageNumber }}</div>
@@ -185,6 +249,11 @@ const pct = (r: NormRect) => ({
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.pdf-page__text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
 }
 .pdf-page__marks {
   position: absolute;

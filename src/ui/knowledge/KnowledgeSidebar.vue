@@ -200,11 +200,22 @@ const state = computed(() => {
   border-right: 1px solid var(--border);
   z-index: 32; /* above the canvas toolbar, below a full-screen window */
 }
+/* Collapsed: a floating rail in the left corner, below the canvas toolbar.
+   It leaves the flex flow so the canvas keeps its full width. */
 .sidebar.collapsed {
+  position: absolute;
+  top: 64px;
+  left: 12px;
+  bottom: 12px;
   width: 52px;
+  height: auto;
   align-items: center;
   padding: 10px 0;
   gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
 }
 svg {
   fill: none;

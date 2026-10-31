@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import PdfPage from './PdfPage.vue'
+import PdfZoomControls from './PdfZoomControls.vue'
 import CaptureTargetPicker from '../../ui/knowledge/CaptureTargetPicker.vue'
 import { acquireDocument, getPageText, releaseDocument, type PDFDocumentProxy, type PageTextItem } from './pdfjs'
 import { comparePositions, extractText, hitTestPage, selectionRects, type PdfPosition } from './textSelection'
+import { usePdfZoom } from './usePdfZoom'
 import type { NormRect, PdfObject } from '../../knowledge/models'
 import type { CaptureAdapter } from '../../capture/types'
 import { useWorkspace } from '../../stores/workspace'
@@ -42,34 +44,192 @@ const cssWidth = computed(() => Math.max(120, props.object.w - PAD * 2 - SCROLLB
 // Full screen sits outside the zoomed canvas, so render at 1:1 there.
 const renderZoom = computed(() => (props.fullscreen ? 1 : view.settledZoom))
 
-// When the width changes (resize, entering/leaving full screen) every page
-// rescales; keep the same spot of the same page at the top of the view.
-let anchorBeforeResize: { page: number; frac: number } | null = null
+function sizeOf(p: number) {
+  return pageSizes.get(p) ?? defaultSize.value
+}
+
+// ---------- Zoom ----------
+const zoom = usePdfZoom({
+  availableWidth: () => cssWidth.value,
+  pageWidth: (p) => sizeOf(p).width,
+})
+const { fitMode, settledZoom: pdfSettledZoom, effectiveZoom, percent: zoomPercent, canZoomIn, canZoomOut } = zoom
+
+/** Layout scale: fit width outside full screen, the chosen zoom inside it. */
+function scaleOf(p: number) {
+  return props.fullscreen ? effectiveZoom.value : cssWidth.value / sizeOf(p).width
+}
+
+/** Canvas bitmap scale: trails the layout scale while a zoom is settling. */
+function renderScaleOf(p: number) {
+  return props.fullscreen ? pdfSettledZoom.value : scaleOf(p)
+}
+
+// ---------- Reading position across zoom / resize / full screen ----------
+interface ScrollAnchor {
+  page: number
+  fx: number
+  fy: number
+  vx: number
+  vy: number
+}
+
+let pendingAnchorPoint: { x: number; y: number } | null = null
+let layoutAnchor: ScrollAnchor | null = null
+
+function captureAnchor(clientX?: number, clientY?: number): ScrollAnchor | null {
+  const el = scroller.value
+  if (!el) return null
+  const box = el.getBoundingClientRect()
+  const vx = clientX ?? box.left + box.width / 2
+  const vy = clientY ?? box.top + box.height / 2
+  let best: { page: number; rect: DOMRect; dist: number } | null = null
+  for (const pe of el.querySelectorAll<HTMLElement>('.pdf-page')) {
+    const r = pe.getBoundingClientRect()
+    const dx = vx < r.left ? r.left - vx : vx > r.right ? vx - r.right : 0
+    const dy = vy < r.top ? r.top - vy : vy > r.bottom ? vy - r.bottom : 0
+    const dist = dy * 1000 + dx
+    if (!best || dist < best.dist) best = { page: Number(pe.dataset.page), rect: r, dist }
+  }
+  if (!best) return null
+  return {
+    page: best.page,
+    fx: (vx - best.rect.left) / best.rect.width,
+    fy: (vy - best.rect.top) / best.rect.height,
+    vx,
+    vy,
+  }
+}
+
+function restoreAnchor(a: ScrollAnchor | null) {
+  const el = scroller.value
+  const pe = a && el?.querySelector<HTMLElement>(`.pdf-page[data-page="${a.page}"]`)
+  if (!a || !el || !pe) return
+  const r = pe.getBoundingClientRect()
+  el.scrollLeft += r.left + a.fx * r.width - a.vx
+  el.scrollTop += r.top + a.fy * r.height - a.vy
+}
+
+const layoutKey = computed(() => {
+  const s = sizeOf(currentPage.value)
+  return `${props.fullscreen}:${cssWidth.value}:${effectiveZoom.value}:${fitMode.value}:${s.width}:${s.height}`
+})
+
 watch(
-  cssWidth,
+  layoutKey,
   () => {
-    const el = scroller.value
-    const pe = el?.querySelector<HTMLElement>(`.pdf-page[data-page="${currentPage.value}"]`)
-    anchorBeforeResize = el && pe ? { page: currentPage.value, frac: (el.scrollTop + PAD - pe.offsetTop) / pe.offsetHeight } : null
+    layoutAnchor = captureAnchor(pendingAnchorPoint?.x, pendingAnchorPoint?.y)
   },
   { flush: 'pre' },
 )
 watch(
-  cssWidth,
+  layoutKey,
   () => {
-    const a = anchorBeforeResize
-    const pe = a && scroller.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${a.page}"]`)
-    if (a && pe) scroller.value!.scrollTop = pe.offsetTop - PAD + a.frac * pe.offsetHeight
+    restoreAnchor(layoutAnchor)
+    layoutAnchor = null
+    pendingAnchorPoint = null
   },
   { flush: 'post' },
 )
 
-function sizeOf(p: number) {
-  return pageSizes.get(p) ?? defaultSize.value
+// ---------- Zoom actions ----------
+let wheelRaf = 0
+let wheelBase = 0
+let wheelFactor = 1
+let wheelPoint: { x: number; y: number } | null = null
+
+function applyZoom(fn: () => void, x?: number, y?: number) {
+  if (wheelRaf) {
+    cancelAnimationFrame(wheelRaf)
+    wheelRaf = 0
+    wheelFactor = 1
+    wheelPoint = null
+  }
+  const point = x != null && y != null ? { x, y } : null
+  pendingAnchorPoint = point
+  fn()
+  nextTick(() => {
+    if (pendingAnchorPoint === point) pendingAnchorPoint = null
+  })
 }
-function scaleOf(p: number) {
-  return cssWidth.value / sizeOf(p).width
+
+function zoomIn() {
+  applyZoom(zoom.zoomIn)
 }
+function zoomOut() {
+  applyZoom(zoom.zoomOut)
+}
+function resetZoom() {
+  applyZoom(zoom.reset)
+}
+function fitWidth() {
+  applyZoom(() => zoom.fitWidth(currentPage.value))
+}
+
+function onWheel(e: WheelEvent) {
+  if (!props.fullscreen || !doc.value || !(e.ctrlKey || e.metaKey)) return
+  e.preventDefault()
+  e.stopPropagation()
+  const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025))
+  if (!wheelRaf) {
+    wheelBase = effectiveZoom.value
+    wheelFactor = 1
+  }
+  wheelFactor *= factor
+  wheelPoint = { x: e.clientX, y: e.clientY }
+  if (wheelRaf) return
+  wheelRaf = requestAnimationFrame(() => {
+    wheelRaf = 0
+    const target = wheelBase * wheelFactor
+    const p = wheelPoint
+    wheelPoint = null
+    applyZoom(() => zoom.setZoom(target), p?.x, p?.y)
+  })
+}
+
+function onZoomKey(e: KeyboardEvent) {
+  if (!props.fullscreen || !doc.value) return
+  const t = e.target as HTMLElement | null
+  if (t?.closest?.('input, textarea, [contenteditable]')) return
+  const mod = e.ctrlKey || e.metaKey
+  const key = e.key
+  if (mod && (key === '+' || key === '=' || e.code === 'NumpadAdd')) {
+    e.preventDefault()
+    zoomIn()
+  } else if (mod && (key === '-' || key === '_' || e.code === 'NumpadSubtract')) {
+    e.preventDefault()
+    zoomOut()
+  } else if (mod && (key === '0' || e.code === 'Numpad0')) {
+    e.preventDefault()
+    resetZoom()
+  } else if (!mod && !e.altKey && (key === '+' || key === '-')) {
+    e.preventDefault()
+    if (key === '+') zoomIn()
+    else zoomOut()
+  }
+}
+
+watch(
+  scroller,
+  (el, old) => {
+    old?.removeEventListener('wheel', onWheel)
+    el?.addEventListener('wheel', onWheel, { passive: false })
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.fullscreen,
+  (on) => {
+    if (on) {
+      zoom.onFullscreenEnter(currentPage.value)
+      window.addEventListener('keydown', onZoomKey)
+    } else {
+      window.removeEventListener('keydown', onZoomKey)
+    }
+  },
+  { immediate: true },
+)
 
 // ---------- Loading ----------
 let acquired = ''
@@ -83,8 +243,10 @@ async function load() {
     const vp = first.getViewport({ scale: 1 })
     defaultSize.value = { width: vp.width, height: vp.height }
     doc.value = d
+    const last = source.value?.lastPage ?? 1
+    if (props.fullscreen && fitMode.value) zoom.fitWidth(last)
     await nextTick()
-    scrollToPage(source.value?.lastPage ?? 1, 'instant')
+    scrollToPage(last, 'instant')
   } catch (e) {
     console.error(e)
     error.value = e instanceof Error ? e.message : 'Could not open PDF'
@@ -93,6 +255,10 @@ async function load() {
 onMounted(load)
 onBeforeUnmount(() => {
   io?.disconnect()
+  cancelAnimationFrame(scrollRaf)
+  if (wheelRaf) cancelAnimationFrame(wheelRaf)
+  window.removeEventListener('keydown', onZoomKey)
+  scroller.value?.removeEventListener('wheel', onWheel)
   if (acquired) releaseDocument(acquired)
 })
 
@@ -300,6 +466,7 @@ function onPageKey(e: KeyboardEvent) {
           :source-id="sourceId"
           :page-number="p"
           :scale="scaleOf(p)"
+          :render-scale="renderScaleOf(p)"
           :size="sizeOf(p)"
           :active="nearPages.has(p)"
           :render-zoom="renderZoom"
@@ -312,6 +479,18 @@ function onPageKey(e: KeyboardEvent) {
           @measured="onPageMeasured"
         />
       </div>
+      <PdfZoomControls
+        v-if="fullscreen"
+        class="pdf__zoom"
+        :percent="zoomPercent"
+        :can-zoom-in="canZoomIn"
+        :can-zoom-out="canZoomOut"
+        :fit="fitMode"
+        @zoom-in="zoomIn"
+        @zoom-out="zoomOut"
+        @reset="resetZoom"
+        @fit-width="fitWidth"
+      />
       <div class="pdf__nav" @pointerdown.stop>
         <button title="Previous page" @click="step(-1)">‹</button>
         <label class="pdf__page" title="Go to page: type a number, press Enter">
@@ -353,6 +532,12 @@ function onPageKey(e: KeyboardEvent) {
 .pdf.is-notes-mode :deep(.textLayer span) {
   user-select: none;
   cursor: text;
+}
+.pdf__zoom {
+  position: absolute;
+  top: 10px;
+  right: 24px;
+  z-index: 2;
 }
 .pdf__nav {
   position: absolute;
