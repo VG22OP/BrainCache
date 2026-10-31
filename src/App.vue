@@ -249,6 +249,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: row-reverse;
 }
 /* The canvas area: toolbar, reader and overlays are positioned inside it. */
 .main {

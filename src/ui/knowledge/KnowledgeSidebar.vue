@@ -197,7 +197,7 @@ const state = computed(() => {
   width: 264px;
   height: 100%;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   z-index: 32; /* above the canvas toolbar, below a full-screen window */
 }
 /* Collapsed: a floating rail in the left corner, below the canvas toolbar.
@@ -205,7 +205,7 @@ const state = computed(() => {
 .sidebar.collapsed {
   position: absolute;
   top: 64px;
-  left: 12px;
+  right: 12px;
   bottom: 12px;
   width: 52px;
   height: auto;
