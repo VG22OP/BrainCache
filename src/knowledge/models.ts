@@ -116,15 +116,23 @@ export interface YouTubeLocator {
   /** Transcript segment indices, for restoring the exact range. */
   startSegment?: number
   endSegment?: number
+  /** Stable ids of the transcript segments behind this capture. */
+  segmentIds?: string[]
 }
 
 export type Locator = PdfLocator | YouTubeLocator
 // later: | { kind: 'web'; url: string; selector: string }
 
+export type CaptureKind = 'transcript_excerpt' | 'ai_key_point'
+
 export interface Capture {
   id: ID
   type: 'capture'
   text: string
+  /** Raw source text behind a cleaned excerpt or an AI key point. */
+  originalText?: string
+  /** What kind of knowledge this is; absent on older captures = transcript excerpt. */
+  captureKind?: CaptureKind
   sourceId: ID
   sourceType: SourceType
   sourceName: string
@@ -134,6 +142,90 @@ export interface Capture {
   canvasObjectId?: ID
   /** Knowledge Page the capture belongs to (KnowledgePage.id), once known. */
   knowledgePageId?: ID
+  createdAt: number
+}
+
+// ---------- YouTube transcripts and video intelligence ----------
+
+export interface TranscriptSegment {
+  /** Stable within a transcript; used to map cleaned text back to the source. */
+  id: string
+  /** Seconds from the start of the video. */
+  start: number
+  /** Seconds; 0 when the provider does not report a duration. */
+  duration: number
+  text: string
+  speaker?: string
+}
+
+export interface TranscriptTrack {
+  languageCode: string
+  name?: string
+  kind: 'manual' | 'asr'
+  isDefault?: boolean
+}
+
+export type TranscriptStatus =
+  | 'ok'
+  | 'no_captions'
+  | 'blocked'
+  | 'download_failed'
+  | 'empty'
+  | 'unsupported_format'
+  | 'parse_failed'
+
+export interface YouTubeTranscript {
+  videoId: string
+  title?: string
+  channelName?: string
+  thumbnailUrl?: string
+  duration?: number
+  language?: string
+  segments: TranscriptSegment[]
+  status: TranscriptStatus
+  /** Actionable explanation when status is not `ok`. */
+  error?: string
+  tracks: TranscriptTrack[]
+  source: 'youtube' | 'proxy' | 'manual'
+  fetchedAt: number
+  /** Hash of the segment text, so summaries can be marked stale. */
+  hash: string
+}
+
+/** A readable paragraph built from raw segments, with exact provenance. */
+export interface CleanParagraph {
+  id: string
+  text: string
+  startTime: number
+  endTime: number
+  segmentIds: string[]
+  speaker?: string
+  /** Character ranges of each source segment inside `text`. */
+  ranges: { segmentId: string; start: number; end: number }[]
+}
+
+export interface YouTubeSummaryKeyPoint {
+  id: string
+  text: string
+  startTime: number
+  endTime?: number
+  segmentIds: string[]
+}
+
+export interface YouTubeSummaryTopic {
+  id: string
+  title: string
+  keyPoints: YouTubeSummaryKeyPoint[]
+}
+
+export interface YouTubeSummary {
+  videoId: string
+  overview: string
+  topics: YouTubeSummaryTopic[]
+  /** Transcript hash this summary was generated from. */
+  transcriptHash: string
+  provider: string
+  model?: string
   createdAt: number
 }
 

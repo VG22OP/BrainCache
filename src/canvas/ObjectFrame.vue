@@ -68,10 +68,26 @@ function onAnimationEnd(e: AnimationEvent) {
 }
 
 const geom = computed(() => live.value ?? props.object)
-const style = computed(() => ({
-  ...(maximized.value ? {} : frameGeomStyle()),
-  '--scan-delay': scanDelay.value,
-}))
+const style = computed(() => {
+  if (maximized.value && props.object.type === 'youtube') {
+    // Stay inside the zoomed world (moving the iframe would reload it) and
+    // cancel the camera transform so the window fills the viewport at 1:1.
+    const z = view.camera.zoom
+    const size = maximizedSize.value
+    return {
+      width: `${size.w}px`,
+      height: `${size.h}px`,
+      transform: `translate3d(${-view.camera.x / z}px, ${-view.camera.y / z}px, 0) scale(${1 / z})`,
+      transformOrigin: '0 0',
+      zIndex: 1000,
+      '--scan-delay': scanDelay.value,
+    }
+  }
+  return {
+    ...(maximized.value ? {} : frameGeomStyle()),
+    '--scan-delay': scanDelay.value,
+  }
+})
 function frameGeomStyle() {
   return {
     transform: `translate3d(${geom.value.x}px, ${geom.value.y}px, 0)`,
@@ -153,6 +169,7 @@ function onMaximizedKey(e: KeyboardEvent) {
   }
 }
 watch(maximized, (on) => {
+  view.setMaximized(on && props.object.type === 'youtube' ? props.object.id : null)
   if (on) {
     onWindowResize()
     window.addEventListener('resize', onWindowResize)
@@ -162,7 +179,10 @@ watch(maximized, (on) => {
     window.removeEventListener('keydown', onMaximizedKey, true)
   }
 })
-onBeforeUnmount(() => (maximized.value = false))
+onBeforeUnmount(() => {
+  if (maximized.value) view.setMaximized(null)
+  maximized.value = false
+})
 
 function toggleMaximize() {
   maximized.value = !maximized.value
@@ -172,11 +192,22 @@ function toggleMaximize() {
 watch(() => view.holoScan, () => (maximized.value = false))
 
 /** What the content component sees: the screen size while maximized. */
-const contentObject = computed<CanvasObject>(() =>
-  maximized.value
-    ? ({ ...props.object, w: screenSize.value.w, h: screenSize.value.h - HEADER_H } as CanvasObject)
-    : props.object,
-)
+const maximizedSize = computed(() => {
+  if (props.object.type === 'youtube') {
+    // The in-world maximize fills the canvas viewport, not the whole window.
+    return {
+      w: view.viewportSize.w || window.innerWidth,
+      h: view.viewportSize.h || window.innerHeight,
+    }
+  }
+  return screenSize.value
+})
+
+const contentObject = computed<CanvasObject>(() => {
+  if (!maximized.value) return props.object
+  const size = maximizedSize.value
+  return { ...props.object, w: size.w, h: size.h - HEADER_H } as CanvasObject
+})
 
 function onClose() {
   ws.removeObject(props.object.id)
@@ -184,7 +215,7 @@ function onClose() {
 </script>
 
 <template>
-  <Teleport to="body" :disabled="!maximized">
+  <Teleport to="body" :disabled="!maximized || object.type === 'youtube'">
   <div
     ref="frameEl"
     class="frame"
@@ -195,7 +226,8 @@ function onClose() {
         'is-suspended': suspended && !maximized,
         'is-materializing': materializing && !maximized,
         'is-scan-up': scanUp,
-        'is-maximized': maximized,
+        'is-maximized': maximized && object.type !== 'youtube',
+        'is-maximized-in-world': maximized && object.type === 'youtube',
       },
     ]"
     :style="style"
@@ -338,6 +370,14 @@ function onClose() {
   position: fixed;
   inset: 0;
   z-index: 35;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* YouTube maximizes in place so its iframe is never reparented (which would
+   reload the player). The style computed cancels the camera transform. */
+.frame.is-maximized-in-world {
+  z-index: 1000;
   border: 0;
   border-radius: 0;
   box-shadow: none;

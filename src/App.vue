@@ -3,8 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CanvasView from './canvas/CanvasView.vue'
 import Toolbar from './ui/Toolbar.vue'
 import NotionPanel from './ui/NotionPanel.vue'
-import YouTubeAddDialog from './ui/YouTubeAddDialog.vue'
-import FpsMeter from './ui/FpsMeter.vue'
 import { useWorkspace } from './stores/workspace'
 import { useCanvasView } from './canvas/canvasView'
 import { useNotesMode } from './capture/notesMode'
@@ -12,11 +10,11 @@ import { syncService } from './sync/syncService'
 import { getObjectType } from './canvas/registry'
 import { organize } from './layout/organize'
 import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
-import { parseYouTubeUrl } from './sources/youtube/url'
+import { findYouTubeObject, isEditableTarget, placeAt, youtubeUrlFromText } from './sources/youtube/paste'
 import KnowledgeSidebar from './ui/knowledge/KnowledgeSidebar.vue'
 import PageReader from './ui/knowledge/PageReader.vue'
 import { useLibrary } from './knowledge/library'
-import type { Capture, ID } from './knowledge/models'
+import type { CanvasObject, Capture, ID } from './knowledge/models'
 
 const ws = useWorkspace()
 const view = useCanvasView()
@@ -24,7 +22,6 @@ const notes = useNotesMode()
 const lib = useLibrary()
 const ready = ref(false)
 const showNotion = ref(false)
-const showYouTube = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(0)
 
@@ -40,11 +37,13 @@ onMounted(async () => {
   }
   ready.value = true
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('paste', onPaste)
   window.addEventListener('hashchange', syncRoute)
   syncRoute()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('paste', onPaste)
   window.removeEventListener('hashchange', syncRoute)
 })
 
@@ -126,28 +125,42 @@ function jumpToCapture(c: Capture) {
   notes.revealCapture(c.sourceId, c.locator)
 }
 
-async function addYouTube(url: string) {
-  const videoId = parseYouTubeUrl(url)
-  if (!videoId) {
-    ws.error = 'That doesn’t look like a YouTube video URL.'
-    return
+/** Bring an object forward, panning only when it is outside the viewport. */
+function ensureVisible(o: CanvasObject) {
+  ws.bringToFront(o.id)
+  const r = view.viewportRect()
+  const z = view.camera.zoom
+  const left = view.camera.x + o.x * z
+  const top = view.camera.y + o.y * z
+  if (left < 0 || top < 0 || left + o.w * z > r.width || top + o.h * z > r.height) {
+    view.fitBounds({ x: o.x, y: o.y, w: o.w, h: o.h })
   }
-  const existing = [...ws.objects.values()].find((o) => {
-    if (o.type !== 'youtube') return false
-    const s = ws.sources.get(o.data.sourceId)
-    return s?.type === 'youtube' && s.videoId === videoId
-  })
+}
+
+/**
+ * Paste a YouTube URL anywhere on the canvas. Fields keep normal paste
+ * behaviour; only the canvas turns a URL into a window.
+ */
+function onPaste(e: ClipboardEvent) {
+  if (lib.openPageId) return
+  if (isEditableTarget(e.target)) return
+  if (document.querySelector('.frame.is-maximized, .frame.is-maximized-in-world')) return
+  const text = e.clipboardData?.getData('text/plain') ?? ''
+  const hit = youtubeUrlFromText(text)
+  if (!hit) return
+  e.preventDefault()
+  const existing = findYouTubeObject(ws.objects.values(), ws.sources, hit.videoId)
   if (existing) {
-    focusObject(existing.id)
+    ensureVisible(existing)
     return
   }
   const size = getObjectType('youtube').defaultSize
-  const center = view.viewportCenterWorld()
-  const obj = await ws.addYouTube(videoId, `https://www.youtube.com/watch?v=${videoId}`, {
-    x: center.x - size.w / 2,
-    y: center.y - size.h / 2,
+  const pointer = view.getPointer()
+  const world = pointer ? view.screenToWorld(pointer.x, pointer.y) : view.viewportCenterWorld()
+  const at = placeAt(world, size, [...ws.objects.values()])
+  void ws.addYouTube(hit.videoId, hit.url, at).then((obj) => {
+    if (obj) ws.bringToFront(obj.id)
   })
-  if (obj) focusObject(obj.id)
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -162,7 +175,6 @@ function onKeyDown(e: KeyboardEvent) {
     if (notes.anchor) notes.clearAnchor()
     else if (notes.enabled) notes.setEnabled(false)
     showNotion.value = false
-    showYouTube.value = false
   } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     notes.setEnabled(!notes.enabled)
   }
@@ -254,7 +266,6 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     <Toolbar
       v-show="!lib.openPageId"
       @add-pdf="fileInput?.click()"
-      @add-youtube="showYouTube = true"
       @add-note="addNote"
       @organize="runOrganize"
       @fit="fit"
@@ -268,7 +279,6 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
       @jump="jumpToCapture"
     />
     <NotionPanel v-if="showNotion" @close="showNotion = false" />
-    <YouTubeAddDialog v-if="showYouTube" @close="showYouTube = false" @add="addYouTube" />
 
     <div v-if="notes.enabled && !lib.openPageId" class="hint">
       <template v-if="notes.capturing">Capturing…</template>
@@ -282,7 +292,6 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
       <button @click="ws.error = null">Dismiss</button>
     </div>
 
-    <FpsMeter v-if="view.showFps" />
     <input ref="fileInput" type="file" accept="application/pdf,.pdf" multiple hidden @change="onFilePicked" />
     </main>
   </div>

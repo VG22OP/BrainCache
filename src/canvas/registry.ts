@@ -26,7 +26,7 @@ const types: Record<CanvasObjectType, ObjectTypeDef> = {
   youtube: {
     label: 'YouTube',
     heavy: true,
-    defaultSize: { w: 760, h: 620 },
+    defaultSize: { w: 760, h: 480 },
     minSize: { w: 380, h: 320 },
     component: defineAsyncComponent(() => import('../sources/youtube/YouTubeObjectView.vue')),
   },

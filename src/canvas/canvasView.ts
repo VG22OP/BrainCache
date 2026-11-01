@@ -23,20 +23,20 @@ export const useCanvasView = defineStore('canvasView', () => {
   const settledZoom = ref(1)
   const interaction = ref<{ kind: InteractionKind; objectId?: ID }>({ kind: 'idle' })
   const perfModeEnabled = ref(readFlag('bc.perfMode', true))
-  const showFps = ref(readFlag('bc.showFps', false))
   const animatingLayout = ref(false)
   /** Bumped to replay the holographic scan-in on every frame (e.g. after Organize). */
   const holoScan = ref(0)
+  /** Size of the canvas viewport, kept current by CanvasView's ResizeObserver. */
+  const viewportSize = ref({ w: 0, h: 0 })
+  /** YouTube window currently maximized in place (not teleported). */
+  const maximizedObjectId = ref<ID | null>(null)
   let viewportEl: HTMLElement | null = null
+  /** Last pointer position in client coordinates; not reactive on purpose. */
+  let lastPointer: { x: number; y: number } | null = null
 
   watch(perfModeEnabled, (v) => {
     try {
       localStorage.setItem('bc.perfMode', v ? '1' : '0')
-    } catch {}
-  })
-  watch(showFps, (v) => {
-    try {
-      localStorage.setItem('bc.showFps', v ? '1' : '0')
     } catch {}
   })
 
@@ -51,6 +51,22 @@ export const useCanvasView = defineStore('canvasView', () => {
 
   function setViewport(el: HTMLElement | null) {
     viewportEl = el
+  }
+
+  function setViewportSize(w: number, h: number) {
+    viewportSize.value = { w, h }
+  }
+
+  function setMaximized(id: ID | null) {
+    maximizedObjectId.value = id
+  }
+
+  function setPointer(clientX: number, clientY: number) {
+    lastPointer = { x: clientX, y: clientY }
+  }
+
+  function getPointer() {
+    return lastPointer
   }
 
   function viewportRect() {
@@ -118,10 +134,15 @@ export const useCanvasView = defineStore('canvasView', () => {
     settledZoom,
     interaction,
     perfModeEnabled,
-    showFps,
     animatingLayout,
     holoScan,
+    viewportSize,
+    maximizedObjectId,
     setViewport,
+    setViewportSize,
+    setMaximized,
+    setPointer,
+    getPointer,
     viewportRect,
     setCamera,
     screenToWorld,

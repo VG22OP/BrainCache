@@ -6,7 +6,6 @@ import { syncService } from '../sync/syncService'
 
 const emit = defineEmits<{
   addPdf: []
-  addYoutube: []
   addNote: []
   organize: []
   fit: []
@@ -36,7 +35,6 @@ function zoomBy(f: number) {
     <div class="brand">BrainCache</div>
     <div class="group">
       <button title="Add a PDF from your computer" @click="emit('addPdf')">+ PDF</button>
-      <button title="Add a YouTube video" @click="emit('addYoutube')">+ YouTube</button>
       <button title="Add an empty note" @click="emit('addNote')">+ Note</button>
     </div>
     <button
@@ -57,9 +55,6 @@ function zoomBy(f: number) {
     </div>
     <label class="toggle" title="Placeholder-render other heavy windows while dragging">
       <input v-model="view.perfModeEnabled" type="checkbox" />Drag perf mode
-    </label>
-    <label class="toggle" title="Show frame rate">
-      <input v-model="view.showFps" type="checkbox" />FPS
     </label>
     <button class="notion" :class="notion.cls" @click="emit('toggleNotion')"><span class="dot" />{{ notion.label }}</button>
   </div>

@@ -107,6 +107,10 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+function onPointerMove(e: PointerEvent) {
+  view.setPointer(e.clientX, e.clientY)
+}
+
 // ---------- File drop ----------
 function onDrop(e: DragEvent) {
   e.preventDefault()
@@ -119,14 +123,25 @@ watch(
   (c) => ws.saveCamera(c),
 )
 
+let resizeObserver: ResizeObserver | null = null
+
 onMounted(() => {
   view.setViewport(viewportEl.value)
   laser.attach(laserEl.value!, viewportEl.value!)
   viewportEl.value!.addEventListener('wheel', onWheel, { passive: false })
   window.addEventListener('keydown', onKey)
   window.addEventListener('keyup', onKey)
+  const el = viewportEl.value!
+  const updateSize = () => {
+    const r = el.getBoundingClientRect()
+    view.setViewportSize(r.width, r.height)
+  }
+  updateSize()
+  resizeObserver = new ResizeObserver(updateSize)
+  resizeObserver.observe(el)
 })
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   view.setViewport(null)
   laser.detach()
   window.removeEventListener('keydown', onKey)
@@ -142,9 +157,11 @@ onBeforeUnmount(() => {
       'is-manipulating': isManipulating,
       'is-panning': view.interaction.kind === 'pan',
       'is-animating': view.animatingLayout,
+      'has-maximized': !!view.maximizedObjectId,
     }"
     :style="gridStyle"
     @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
     @dragover.prevent
     @drop="onDrop"
   >
@@ -174,6 +191,10 @@ onBeforeUnmount(() => {
 }
 .viewport.is-panning {
   cursor: grabbing;
+}
+/* A YouTube window maximized in place must cover the floating toolbar. */
+.viewport.has-maximized {
+  z-index: 40;
 }
 .world {
   position: absolute;

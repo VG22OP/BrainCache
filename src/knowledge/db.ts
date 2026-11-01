@@ -9,6 +9,8 @@ import type {
   Source,
   StoredFile,
   SyncRecord,
+  YouTubeSummary,
+  YouTubeTranscript,
 } from './models'
 
 class BrainCacheDB extends Dexie {
@@ -21,6 +23,8 @@ class BrainCacheDB extends Dexie {
   connections!: Table<ProviderConnection, string>
   knowledgePages!: Table<KnowledgePage, string>
   knowledgeContent!: Table<KnowledgeContent, string>
+  youtubeTranscripts!: Table<YouTubeTranscript, string>
+  youtubeSummaries!: Table<YouTubeSummary, string>
 
   constructor() {
     super('braincache')
@@ -41,6 +45,11 @@ class BrainCacheDB extends Dexie {
     // v3: YouTube sources are identified by their video id.
     this.version(3).stores({
       sources: 'id, fingerprint, videoId',
+    })
+    // v4: cached transcripts and generated video summaries.
+    this.version(4).stores({
+      youtubeTranscripts: 'videoId, fetchedAt',
+      youtubeSummaries: 'videoId, createdAt',
     })
   }
 }

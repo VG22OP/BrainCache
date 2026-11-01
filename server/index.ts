@@ -17,7 +17,8 @@ import {
   type NotionSchema,
 } from './notion.js'
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
-import { fetchYouTubeInfo, YouTubeError } from './youtube.js'
+import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
+import { summarizeTranscript, SummaryError } from './ai.js'
 
 /**
  * Local-only API server. Its one job is to hold the Notion secret and talk to
@@ -58,6 +59,9 @@ app.use('*', async (c, next) => {
 
 app.onError((e, c) => {
   if (e instanceof YouTubeError) {
+    return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
+  }
+  if (e instanceof SummaryError) {
     return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
   }
   const err = toSyncError(e)
@@ -164,7 +168,18 @@ app.delete('/api/notion/captures/:blockId', async (c) => {
 // ---------- YouTube transcripts ----------
 
 app.get('/api/youtube/:videoId', async (c) => {
-  return c.json(await fetchYouTubeInfo(c.req.param('videoId')))
+  return c.json(await fetchYouTubeInfo(c.req.param('videoId'), { language: c.req.query('lang') || undefined }))
+})
+
+app.post('/api/youtube/:videoId/summary', async (c) => {
+  const body = await c.req.json<{ title?: string; segments?: TranscriptSegment[] }>()
+  return c.json(
+    await summarizeTranscript({
+      videoId: c.req.param('videoId'),
+      title: body.title,
+      segments: body.segments ?? [],
+    }),
+  )
 })
 
 await loadToken()

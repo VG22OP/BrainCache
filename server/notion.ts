@@ -22,6 +22,8 @@ export interface CaptureDTO {
   channelName?: string
   /** Watch URL already carrying the timestamp. */
   videoUrl?: string
+  /** `ai_key_point` marks generated content so it is never shown as a quote. */
+  captureKind?: string
   createdAt: number
 }
 
@@ -189,6 +191,13 @@ async function createSourcePage(client: Client, dataSourceId: string, schema: No
 
 function captureBullet(c: CaptureDTO) {
   const rich: object[] = chunk(c.text).map((t) => ({ type: 'text', text: { content: t } }))
+  if (c.captureKind === 'ai_key_point') {
+    rich.unshift({
+      type: 'text',
+      text: { content: 'AI key point — ' },
+      annotations: { italic: true, color: 'gray' },
+    })
+  }
   if (c.page != null) {
     rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
   }
@@ -212,7 +221,9 @@ async function findExistingBullet(client: Client, pageId: string, c: CaptureDTO)
   do {
     const res = await client.blocks.children.list({ block_id: pageId, start_cursor: cursor, page_size: 100 })
     for (const b of res.results as Array<{ id: string; type?: string; bulleted_list_item?: { rich_text: Array<{ plain_text: string }> } }>) {
-      if (b.type === 'bulleted_list_item' && b.bulleted_list_item?.rich_text[0]?.plain_text === head) return b.id
+      // AI bullets start with a label, so check every run, not just the first.
+      const runs = b.bulleted_list_item?.rich_text ?? []
+      if (b.type === 'bulleted_list_item' && runs.some((r) => r.plain_text === head)) return b.id
     }
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined
   } while (cursor)

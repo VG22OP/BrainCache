@@ -89,6 +89,7 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
           sourceName: source?.name ?? capture.sourceName,
           sourceType: capture.sourceType,
           page,
+          ...(capture.captureKind ? { captureKind: capture.captureKind } : {}),
           ...(video
             ? {
                 videoTitle: ytSource?.title ?? ytSource?.name,
