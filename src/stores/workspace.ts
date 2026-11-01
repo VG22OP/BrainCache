@@ -11,6 +11,8 @@ import {
   type NoteObject,
   type PdfObject,
   type Source,
+  type YouTubeObject,
+  type YouTubeSource,
 } from '../knowledge/models'
 import { getObjectType } from '../canvas/registry'
 import { syncService } from '../sync/syncService'
@@ -108,7 +110,7 @@ export const useWorkspace = defineStore('workspace', () => {
   /** Add a canvas window for a PDF source that is already stored locally. */
   function addPdfObject(sourceId: ID, at: { x: number; y: number }) {
     const source = sources.get(sourceId)
-    if (!source) return null
+    if (!source || source.type !== 'pdf') return null
     const size = getObjectType('pdf').defaultSize
     const obj: PdfObject = {
       id: newId(),
@@ -128,6 +130,7 @@ export const useWorkspace = defineStore('workspace', () => {
   async function addPdf(file: File, at: { x: number; y: number }, fingerprint: string, pageCount: number) {
     // Same book opened twice keeps one identity (and its captures).
     let source = (await db.sources.where('fingerprint').equals(fingerprint).first()) ?? null
+    if (source && source.type !== 'pdf') source = null
     if (!source) {
       const fileId = newId()
       source = {
@@ -149,6 +152,83 @@ export const useWorkspace = defineStore('workspace', () => {
     const obj = addPdfObject(source.id, at)
     if (!obj) throw new Error('Could not add the PDF')
     return obj
+  }
+
+  /** Add a canvas window for a YouTube source that is already stored locally. */
+  function addYouTubeObject(sourceId: ID, at: { x: number; y: number }) {
+    const source = sources.get(sourceId)
+    if (!source || source.type !== 'youtube') return null
+    const size = getObjectType('youtube').defaultSize
+    const obj: YouTubeObject = {
+      id: newId(),
+      canvasId: canvas.value!.id,
+      type: 'youtube',
+      x: at.x,
+      y: at.y,
+      w: size.w,
+      h: size.h,
+      z: ++topZ,
+      data: { sourceId },
+    }
+    putObject(obj)
+    return obj
+  }
+
+  /** Reuse a YouTube source by video id, or create it, then add a canvas window. */
+  async function addYouTube(videoId: string, url: string, at: { x: number; y: number }) {
+    let source = [...sources.values()].find((s): s is YouTubeSource => s.type === 'youtube' && s.videoId === videoId)
+    if (!source) {
+      const stored = await db.sources.where('videoId').equals(videoId).first()
+      if (stored?.type === 'youtube') source = stored
+    }
+    if (!source) {
+      source = {
+        id: newId(),
+        type: 'youtube',
+        name: videoId,
+        videoId,
+        url,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }
+      persist(db.sources.put(source), 'Could not save the video')
+    }
+    sources.set(source.id, source)
+    return addYouTubeObject(source.id, at)
+  }
+
+  /** Fill in title/channel/duration once the transcript provider has them. */
+  function updateYouTubeMeta(
+    sourceId: ID,
+    meta: { title?: string; channelName?: string; thumbnailUrl?: string; duration?: number },
+  ) {
+    const s = sources.get(sourceId)
+    if (!s || s.type !== 'youtube') return
+    const next: YouTubeSource = {
+      ...s,
+      name: meta.title ?? s.name,
+      title: meta.title ?? s.title,
+      channelName: meta.channelName ?? s.channelName,
+      thumbnailUrl: meta.thumbnailUrl ?? s.thumbnailUrl,
+      duration: meta.duration ?? s.duration,
+      updatedAt: Date.now(),
+    }
+    sources.set(sourceId, next)
+    persist(db.sources.put(next), 'Could not save video details')
+  }
+
+  function setNoteCapture(noteId: ID, captureId: ID) {
+    const o = objects.get(noteId)
+    if (o?.type !== 'note') return
+    putObject({ ...o, data: { ...o.data, captureId } })
+  }
+
+  function setCaptureCanvasObject(captureId: ID, canvasObjectId: ID) {
+    const c = captures.get(captureId)
+    if (!c) return
+    const next = { ...c, canvasObjectId }
+    captures.set(captureId, next)
+    persist(db.captures.put(next), 'Could not link the note card')
   }
 
   function addNote(at: { x: number; y: number }, text = '') {
@@ -226,10 +306,10 @@ export const useWorkspace = defineStore('workspace', () => {
 
   function setSourceLastPage(sourceId: ID, page: number) {
     const s = sources.get(sourceId)
-    if (!s || s.lastPage === page) return
+    if (!s || s.type !== 'pdf' || s.lastPage === page) return
     const n = { ...s, lastPage: page }
     sources.set(sourceId, n)
-    persist(db.sources.update(sourceId, { lastPage: page }), 'Could not save page')
+    persist(db.sources.put(n), 'Could not save page')
   }
 
   /** Default Knowledge Page for a source's captures; undefined = the source's own page. */
@@ -249,7 +329,7 @@ export const useWorkspace = defineStore('workspace', () => {
 
   async function getSourceFile(sourceId: ID): Promise<Blob> {
     const s = sources.get(sourceId)
-    if (!s) throw new Error('Unknown source')
+    if (!s || s.type !== 'pdf') throw new Error('Unknown PDF source')
     const f = await db.files.get(s.fileId)
     if (!f) throw new Error(`The file for "${s.name}" is missing`)
     return markRaw(f.blob)
@@ -268,6 +348,11 @@ export const useWorkspace = defineStore('workspace', () => {
     saveCamera,
     addPdf,
     addPdfObject,
+    addYouTube,
+    addYouTubeObject,
+    updateYouTubeMeta,
+    setNoteCapture,
+    setCaptureCanvasObject,
     addNote,
     updateNoteText,
     addCapture,

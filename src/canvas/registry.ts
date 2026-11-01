@@ -23,6 +23,13 @@ const types: Record<CanvasObjectType, ObjectTypeDef> = {
     minSize: { w: 280, h: 240 },
     component: defineAsyncComponent(() => import('../sources/pdf/PdfObjectView.vue')),
   },
+  youtube: {
+    label: 'YouTube',
+    heavy: true,
+    defaultSize: { w: 760, h: 620 },
+    minSize: { w: 380, h: 320 },
+    component: defineAsyncComponent(() => import('../sources/youtube/YouTubeObjectView.vue')),
+  },
   note: {
     label: 'Note',
     heavy: false,

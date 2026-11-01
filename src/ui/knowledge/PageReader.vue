@@ -4,6 +4,7 @@ import { useLibrary } from '../../knowledge/library'
 import { useWorkspace } from '../../stores/workspace'
 import { syncService } from '../../sync/syncService'
 import type { Capture, ID } from '../../knowledge/models'
+import { formatTime } from '../../sources/youtube/url'
 import KnowledgeBlocks from './KnowledgeBlocks.vue'
 import KnowledgeIcon from './KnowledgeIcon.vue'
 
@@ -128,7 +129,7 @@ const notice = computed(() => {
             <li v-for="c in pending" :key="c.id">
               <span>{{ c.text }}</span>
               <button class="jump" :title="`Show in ${c.sourceName}`" @click="emit('jump', c)">
-                ↗ {{ c.locator.kind === 'pdf' ? `p. ${c.locator.page}` : 'source' }}
+                ↗ {{ c.locator.kind === 'pdf' ? `p. ${c.locator.page}` : c.locator.kind === 'youtube' ? formatTime(c.locator.startTime) : 'source' }}
               </button>
               <span class="sync" :class="{ failed: syncLabel(c) === 'Sync failed' }">{{ syncLabel(c) }}</span>
             </li>

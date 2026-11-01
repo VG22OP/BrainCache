@@ -5,6 +5,7 @@ import { getObjectType } from './registry'
 import { useCanvasView } from './canvasView'
 import { useWorkspace } from '../stores/workspace'
 import { laser } from './laser'
+import { formatTime } from '../sources/youtube/url'
 import type { CanvasObject } from '../knowledge/models'
 
 const emit = defineEmits<{ dropFiles: [files: File[], at: { x: number; y: number }] }>()
@@ -31,8 +32,13 @@ function isSuspended(o: CanvasObject) {
 
 function titleFor(o: CanvasObject) {
   if (o.type === 'pdf') return ws.sources.get(o.data.sourceId)?.name ?? 'Missing PDF'
+  if (o.type === 'youtube') return ws.sources.get(o.data.sourceId)?.name ?? 'Missing YouTube video'
   const cap = o.data.captureId ? ws.captures.get(o.data.captureId) : undefined
-  if (cap) return cap.locator.kind === 'pdf' ? `${cap.sourceName} · p. ${cap.locator.page}` : cap.sourceName
+  if (cap) {
+    if (cap.locator.kind === 'pdf') return `${cap.sourceName} · p. ${cap.locator.page}`
+    if (cap.locator.kind === 'youtube') return `${cap.sourceName} · ${formatTime(cap.locator.startTime)}`
+    return cap.sourceName
+  }
   return 'Note'
 }
 

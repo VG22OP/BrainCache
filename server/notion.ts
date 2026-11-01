@@ -1,5 +1,6 @@
 import { Client, APIResponseError, isNotionClientError } from '@notionhq/client'
 import { iconOf } from './knowledge.js'
+import { formatTime } from './youtube.js'
 
 export interface NotionSchema {
   titleProp: string
@@ -15,6 +16,12 @@ export interface CaptureDTO {
   sourceName: string
   sourceType: string
   page?: number
+  /** YouTube captures: where in the video the quote starts, in seconds. */
+  timestamp?: number
+  videoTitle?: string
+  channelName?: string
+  /** Watch URL already carrying the timestamp. */
+  videoUrl?: string
   createdAt: number
 }
 
@@ -184,6 +191,16 @@ function captureBullet(c: CaptureDTO) {
   const rich: object[] = chunk(c.text).map((t) => ({ type: 'text', text: { content: t } }))
   if (c.page != null) {
     rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
+  }
+  if (c.timestamp != null) {
+    // The timestamp links back to the exact moment; the title/channel follow in gray.
+    rich.push({
+      type: 'text',
+      text: { content: `  — ${formatTime(c.timestamp)}`, link: c.videoUrl ? { url: c.videoUrl } : null },
+      annotations: { italic: true, color: 'gray' },
+    })
+    const meta = [c.videoTitle, c.channelName].filter(Boolean).join(' · ')
+    if (meta) rich.push({ type: 'text', text: { content: ` · ${meta}` }, annotations: { italic: true, color: 'gray' } })
   }
   return { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: rich } }
 }

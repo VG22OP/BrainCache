@@ -4,6 +4,7 @@ import type { NoteObject } from '../knowledge/models'
 import { useWorkspace } from '../stores/workspace'
 import { useNotesMode } from '../capture/notesMode'
 import { syncService } from '../sync/syncService'
+import { formatTime } from '../sources/youtube/url'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ object: NoteObject; suspended: boolean; fullscreen?: boolean }>()
@@ -51,6 +52,9 @@ function onInput(e: Event) {
         >
           <span class="note__source-name">{{ capture.sourceName }}</span>
           <span v-if="capture.locator.kind === 'pdf'">p. {{ capture.locator.page }}</span>
+          <span v-else-if="capture.locator.kind === 'youtube'" class="note__time">
+            {{ formatTime(capture.locator.startTime) }}
+          </span>
         </button>
         <a
           v-if="sync?.status === 'synced' && sync.externalUrl"
@@ -135,6 +139,10 @@ function onInput(e: Event) {
   white-space: nowrap;
   text-overflow: ellipsis;
   max-width: 140px;
+}
+.note__time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 .sync {
   margin-left: auto;

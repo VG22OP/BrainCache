@@ -208,7 +208,7 @@ function onClose() {
       <span class="frame__title" :title="title">{{ title }}</span>
       <slot name="header-extra" />
       <button
-        v-if="maximized && object.type === 'pdf'"
+        v-if="maximized && (object.type === 'pdf' || object.type === 'youtube')"
         class="frame__notes"
         :class="{ on: notes.enabled }"
         title="Notes Mode (N)"

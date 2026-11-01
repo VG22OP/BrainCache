@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CanvasView from './canvas/CanvasView.vue'
 import Toolbar from './ui/Toolbar.vue'
 import NotionPanel from './ui/NotionPanel.vue'
+import YouTubeAddDialog from './ui/YouTubeAddDialog.vue'
 import FpsMeter from './ui/FpsMeter.vue'
 import { useWorkspace } from './stores/workspace'
 import { useCanvasView } from './canvas/canvasView'
@@ -11,6 +12,7 @@ import { syncService } from './sync/syncService'
 import { getObjectType } from './canvas/registry'
 import { organize } from './layout/organize'
 import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
+import { parseYouTubeUrl } from './sources/youtube/url'
 import KnowledgeSidebar from './ui/knowledge/KnowledgeSidebar.vue'
 import PageReader from './ui/knowledge/PageReader.vue'
 import { useLibrary } from './knowledge/library'
@@ -22,6 +24,7 @@ const notes = useNotesMode()
 const lib = useLibrary()
 const ready = ref(false)
 const showNotion = ref(false)
+const showYouTube = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(0)
 
@@ -98,26 +101,53 @@ function focusObject(objectId: ID) {
   view.fitBounds({ x: o.x, y: o.y, w: o.w, h: o.h })
 }
 
-/** From a capture in the reader to its exact place in the source PDF. */
+/** From a capture in the reader to its exact place in the source. */
 function jumpToCapture(c: Capture) {
-  let pdf = [...ws.objects.values()].find((o) => o.type === 'pdf' && o.data.sourceId === c.sourceId)
-  if (!pdf) {
+  let obj = [...ws.objects.values()].find(
+    (o) => (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === c.sourceId,
+  )
+  if (!obj) {
     const source = ws.sources.get(c.sourceId)
     if (!source) {
       ws.error = `“${c.sourceName}” isn’t available in this workspace.`
       return
     }
     // The source is already stored locally; give it a canvas window again.
-    const size = getObjectType('pdf').defaultSize
+    const size = getObjectType(source.type).defaultSize
     const center = view.viewportCenterWorld()
-    pdf = ws.addPdfObject(source.id, { x: center.x - size.w / 2, y: center.y - size.h / 2 }) ?? undefined
-    if (!pdf) {
+    const at = { x: center.x - size.w / 2, y: center.y - size.h / 2 }
+    obj = source.type === 'pdf' ? ws.addPdfObject(source.id, at) ?? undefined : ws.addYouTubeObject(source.id, at) ?? undefined
+    if (!obj) {
       ws.error = `Could not open “${c.sourceName}”.`
       return
     }
   }
-  focusObject(pdf.id)
+  focusObject(obj.id)
   notes.revealCapture(c.sourceId, c.locator)
+}
+
+async function addYouTube(url: string) {
+  const videoId = parseYouTubeUrl(url)
+  if (!videoId) {
+    ws.error = 'That doesn’t look like a YouTube video URL.'
+    return
+  }
+  const existing = [...ws.objects.values()].find((o) => {
+    if (o.type !== 'youtube') return false
+    const s = ws.sources.get(o.data.sourceId)
+    return s?.type === 'youtube' && s.videoId === videoId
+  })
+  if (existing) {
+    focusObject(existing.id)
+    return
+  }
+  const size = getObjectType('youtube').defaultSize
+  const center = view.viewportCenterWorld()
+  const obj = await ws.addYouTube(videoId, `https://www.youtube.com/watch?v=${videoId}`, {
+    x: center.x - size.w / 2,
+    y: center.y - size.h / 2,
+  })
+  if (obj) focusObject(obj.id)
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -132,6 +162,7 @@ function onKeyDown(e: KeyboardEvent) {
     if (notes.anchor) notes.clearAnchor()
     else if (notes.enabled) notes.setEnabled(false)
     showNotion.value = false
+    showYouTube.value = false
   } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     notes.setEnabled(!notes.enabled)
   }
@@ -223,6 +254,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     <Toolbar
       v-show="!lib.openPageId"
       @add-pdf="fileInput?.click()"
+      @add-youtube="showYouTube = true"
       @add-note="addNote"
       @organize="runOrganize"
       @fit="fit"
@@ -236,6 +268,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
       @jump="jumpToCapture"
     />
     <NotionPanel v-if="showNotion" @close="showNotion = false" />
+    <YouTubeAddDialog v-if="showYouTube" @close="showYouTube = false" @add="addYouTube" />
 
     <div v-if="notes.enabled && !lib.openPageId" class="hint">
       <template v-if="notes.capturing">Capturing…</template>

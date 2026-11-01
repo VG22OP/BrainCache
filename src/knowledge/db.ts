@@ -38,6 +38,10 @@ class BrainCacheDB extends Dexie {
       knowledgePages: 'id, libraryId, parentId, [libraryId+parentId], editedAt',
       knowledgeContent: 'pageId, openedAt',
     })
+    // v3: YouTube sources are identified by their video id.
+    this.version(3).stores({
+      sources: 'id, fingerprint, videoId',
+    })
   }
 }
 

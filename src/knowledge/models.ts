@@ -23,7 +23,7 @@ export interface Canvas {
   updatedAt: number
 }
 
-export type CanvasObjectType = 'pdf' | 'note'
+export type CanvasObjectType = 'pdf' | 'youtube' | 'note'
 
 interface CanvasObjectBase<T extends CanvasObjectType, D> {
   id: ID
@@ -38,25 +38,43 @@ interface CanvasObjectBase<T extends CanvasObjectType, D> {
 }
 
 export type PdfObject = CanvasObjectBase<'pdf', { sourceId: ID }>
+export type YouTubeObject = CanvasObjectBase<'youtube', { sourceId: ID }>
 export type NoteObject = CanvasObjectBase<'note', { captureId?: ID; text?: string }>
-export type CanvasObject = PdfObject | NoteObject
+export type CanvasObject = PdfObject | YouTubeObject | NoteObject
 
 // ---------- Sources ----------
 
-export type SourceType = 'pdf' // later: 'youtube' | 'web'
+export type SourceType = 'pdf' | 'youtube'
 
-export interface Source {
+interface SourceBase {
   id: ID
   type: SourceType
   name: string
-  fileId: ID // key into the `files` table
-  fingerprint: string
-  pageCount: number
-  lastPage: number
   createdAt: number
   /** Default Knowledge Page this source's captures go to (KnowledgePage.id). */
   knowledgePageId?: ID
 }
+
+export interface PdfSource extends SourceBase {
+  type: 'pdf'
+  fileId: ID // key into the `files` table
+  fingerprint: string
+  pageCount: number
+  lastPage: number
+}
+
+export interface YouTubeSource extends SourceBase {
+  type: 'youtube'
+  videoId: string
+  url: string
+  title?: string
+  channelName?: string
+  thumbnailUrl?: string
+  duration?: number
+  updatedAt: number
+}
+
+export type Source = PdfSource | YouTubeSource
 
 export interface StoredFile {
   id: ID
@@ -76,7 +94,7 @@ export interface NormRect {
 }
 
 /** Where in its source a capture came from. Tagged so new source kinds add a variant. */
-export type Locator = {
+export interface PdfLocator {
   kind: 'pdf'
   page: number // 1-based page of the selection start
   endPage: number
@@ -84,7 +102,24 @@ export type Locator = {
   end: { page: number; item: number; offset: number }
   rects: { page: number; rect: NormRect }[]
 }
-// later: | { kind: 'youtube'; videoId: string; t: number } | { kind: 'web'; url: string; selector: string }
+
+export interface YouTubeLocator {
+  kind: 'youtube'
+  videoId: string
+  /** Seconds into the video where the captured passage starts. */
+  startTime: number
+  /** Seconds where it ends, when known. */
+  endTime?: number
+  /** Character offsets in the concatenated transcript. */
+  transcriptStartOffset?: number
+  transcriptEndOffset?: number
+  /** Transcript segment indices, for restoring the exact range. */
+  startSegment?: number
+  endSegment?: number
+}
+
+export type Locator = PdfLocator | YouTubeLocator
+// later: | { kind: 'web'; url: string; selector: string }
 
 export interface Capture {
   id: ID

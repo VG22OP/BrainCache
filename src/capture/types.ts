@@ -7,6 +7,8 @@ import type { ID, Locator, Source } from '../knowledge/models'
 export interface CaptureAdapter<P = unknown> {
   objectId: ID
   source: () => Source | undefined
+  /** Create a canvas note card for this capture (YouTube). */
+  noteCard?: boolean
   /** Caret position under a screen point, or null if there's no text there. */
   hitTest(clientX: number, clientY: number): P | null
   /** Exact text and provenance between two positions (in any order). */

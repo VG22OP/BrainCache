@@ -17,6 +17,7 @@ import {
   type NotionSchema,
 } from './notion.js'
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
+import { fetchYouTubeInfo, YouTubeError } from './youtube.js'
 
 /**
  * Local-only API server. Its one job is to hold the Notion secret and talk to
@@ -56,6 +57,9 @@ app.use('*', async (c, next) => {
 })
 
 app.onError((e, c) => {
+  if (e instanceof YouTubeError) {
+    return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
+  }
   const err = toSyncError(e)
   if (err.status >= 500) console.error(e)
   return c.json(
@@ -155,6 +159,12 @@ app.delete('/api/notion/captures/:blockId', async (c) => {
   const client = requireNotion()
   await client.blocks.delete({ block_id: c.req.param('blockId') })
   return c.json({ ok: true })
+})
+
+// ---------- YouTube transcripts ----------
+
+app.get('/api/youtube/:videoId', async (c) => {
+  return c.json(await fetchYouTubeInfo(c.req.param('videoId')))
 })
 
 await loadToken()

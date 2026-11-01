@@ -243,7 +243,7 @@ async function load() {
     const vp = first.getViewport({ scale: 1 })
     defaultSize.value = { width: vp.width, height: vp.height }
     doc.value = d
-    const last = source.value?.lastPage ?? 1
+    const last = source.value?.type === 'pdf' ? source.value.lastPage : 1
     if (props.fullscreen && fitMode.value) zoom.fitWidth(last)
     await nextTick()
     const reveal = notes.reveal

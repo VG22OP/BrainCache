@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Capture, KnowledgeBlock } from '../../knowledge/models'
+import { formatTime } from '../../sources/youtube/url'
 import RichText from './RichText'
 import KnowledgeIcon from './KnowledgeIcon.vue'
 
@@ -40,7 +41,9 @@ function toggle(b: KnowledgeBlock) {
 }
 
 function captureLabel(c: Capture) {
-  return c.locator.kind === 'pdf' ? `p. ${c.locator.page}` : 'source'
+  if (c.locator.kind === 'pdf') return `p. ${c.locator.page}`
+  if (c.locator.kind === 'youtube') return formatTime(c.locator.startTime)
+  return 'source'
 }
 </script>
 

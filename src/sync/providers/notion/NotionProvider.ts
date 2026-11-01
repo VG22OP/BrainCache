@@ -1,4 +1,5 @@
 import type { Capture, KnowledgeBlock, LibraryShape, ProviderConnection, Source } from '../../../knowledge/models'
+import { youtubeWatchUrl } from '../../../sources/youtube/url'
 import {
   ProviderError,
   type Destination,
@@ -70,6 +71,8 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
   pushCapture(capture: Capture, source: Source | undefined, conn: ProviderConnection, opts) {
     if (!conn.destination) throw new ProviderError('No Notion destination selected', false, undefined, 'no_destination')
     const page = capture.locator.kind === 'pdf' ? capture.locator.page : undefined
+    const video = capture.locator.kind === 'youtube' ? capture.locator : undefined
+    const ytSource = source?.type === 'youtube' ? source : undefined
     // A chosen Knowledge Page from this provider; otherwise the server uses the source's own row.
     const target = capture.knowledgePageId?.startsWith('notion:') ? capture.knowledgePageId.slice('notion:'.length) : undefined
     return api<PushResult>('/captures', {
@@ -86,6 +89,14 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
           sourceName: source?.name ?? capture.sourceName,
           sourceType: capture.sourceType,
           page,
+          ...(video
+            ? {
+                videoTitle: ytSource?.title ?? ytSource?.name,
+                channelName: ytSource?.channelName,
+                timestamp: video.startTime,
+                videoUrl: youtubeWatchUrl(video.videoId, video.startTime),
+              }
+            : {}),
           createdAt: capture.createdAt,
         },
       }),
