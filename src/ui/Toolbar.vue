@@ -6,7 +6,7 @@ import { syncService } from '../sync/syncService'
 
 const emit = defineEmits<{
   addPdf: []
-  addYouTube: []
+  addYoutube: []
   addNote: []
   organize: []
   fit: []
@@ -36,7 +36,7 @@ function zoomBy(f: number) {
     <div class="brand">BrainCache</div>
     <div class="group">
       <button title="Add a PDF from your computer" @click="emit('addPdf')">+ PDF</button>
-      <button title="Add a YouTube video" @click="emit('addYouTube')">+ YouTube</button>
+      <button title="Add a YouTube video" @click="emit('addYoutube')">+ YouTube</button>
       <button title="Add an empty note" @click="emit('addNote')">+ Note</button>
     </div>
     <button
