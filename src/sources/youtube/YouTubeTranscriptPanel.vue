@@ -15,6 +15,7 @@ const props = defineProps<{
   activeSegmentIds: Set<string>
   captureBySegment: Map<string, Capture>
   captures: Capture[]
+  videoUrl: string
   notesEnabled: boolean
 }>()
 
@@ -186,10 +187,12 @@ function delay(i: number) {
       <div class="tp__actions">
         <button @click="emit('retry')">Retry</button>
         <button @click="emit('import')">Import transcript</button>
+        <a class="tp__open" :href="videoUrl" target="_blank" rel="noreferrer">Open on YouTube</a>
       </div>
       <p class="tp__hint">
-        YouTube can block server-side caption downloads. You can paste the transcript from YouTube's
-        “Show transcript” panel, or configure a transcript provider on the local server.
+        YouTube can block server-side caption downloads. Open the video, use “Show transcript”,
+        copy it, then paste it here with Import. You can also configure a transcript provider on
+        the local server.
       </p>
     </div>
 
@@ -483,7 +486,8 @@ function delay(i: number) {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.tp__actions button {
+.tp__actions button,
+.tp__actions .tp__open {
   height: 30px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
@@ -492,9 +496,12 @@ function delay(i: number) {
   color: var(--text);
   font: inherit;
   font-size: 12px;
+  line-height: 28px;
+  text-decoration: none;
   cursor: pointer;
 }
-.tp__actions button:hover {
+.tp__actions button:hover,
+.tp__actions .tp__open:hover {
   background: var(--hover);
 }
 .tp__hint {

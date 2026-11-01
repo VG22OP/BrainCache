@@ -7,11 +7,32 @@ const emit = defineEmits<{ close: []; import: [text: string] }>()
 const text = ref('')
 const card = ref<HTMLElement | null>(null)
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const pasteError = ref<string | null>(null)
+const pasting = ref(false)
 
 onMounted(() => nextTick(() => textarea.value?.focus()))
 
 function submit() {
   emit('import', text.value)
+}
+
+async function pasteFromClipboard() {
+  pasteError.value = null
+  pasting.value = true
+  try {
+    const clip = await navigator.clipboard.readText()
+    if (!clip.trim()) {
+      pasteError.value = 'The clipboard is empty.'
+      return
+    }
+    text.value = clip
+    await nextTick()
+    textarea.value?.focus()
+  } catch {
+    pasteError.value = 'Clipboard access was denied. Paste with Ctrl+V instead.'
+  } finally {
+    pasting.value = false
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -64,7 +85,11 @@ function onKeydown(e: KeyboardEvent) {
             aria-label="Transcript text"
           />
           <p v-if="error" class="modal__error" role="alert">{{ error }}</p>
+          <p v-if="pasteError" class="modal__error" role="alert">{{ pasteError }}</p>
           <footer class="modal__actions">
+            <button type="button" :disabled="pasting" @click="pasteFromClipboard">
+              {{ pasting ? 'Pasting…' : 'Paste from clipboard' }}
+            </button>
             <button type="button" @click="emit('close')">Cancel</button>
             <button type="button" class="primary" :disabled="importing" @click="submit">
               {{ importing ? 'Importing…' : 'Import' }}

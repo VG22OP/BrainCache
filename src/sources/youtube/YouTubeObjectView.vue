@@ -625,6 +625,7 @@ onBeforeUnmount(() => {
           :active-segment-ids="activeSegmentIds"
           :capture-by-segment="captureBySegment"
           :captures="captures"
+          :video-url="videoUrl"
           :notes-enabled="notes.enabled"
           @update:view-mode="viewMode = $event"
           @language="onLanguage"
