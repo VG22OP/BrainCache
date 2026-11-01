@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Capture, CleanParagraph, TranscriptSegment, YouTubeTranscript } from '../../knowledge/models'
 import { captureSyncNotice } from '../../sync/captureSyncStatus'
 import { syncService } from '../../sync/syncService'
 import { formatTime } from './url'
+import { paragraphAtTime, segmentIndexAtTime } from './playback'
+import type { DomPosition } from './selection'
 
 const props = defineProps<{
   transcript: YouTubeTranscript | null
@@ -16,6 +18,7 @@ const props = defineProps<{
   captureBySegment: Map<string, Capture>
   captures: Capture[]
   videoUrl: string
+  currentTime: number
   notesEnabled: boolean
 }>()
 
@@ -26,6 +29,7 @@ const emit = defineEmits<{
   import: []
   seek: [seconds: number]
   point: [event: PointerEvent]
+  selection: [payload: { a: DomPosition; b: DomPosition }]
   'delete-capture': [captureId: string]
 }>()
 
@@ -50,6 +54,99 @@ function syncLocal() {
   for (const c of props.captures) {
     if (!syncService.state.records.get(c.id)) void syncService.enqueue(c.id)
   }
+}
+
+// ---------- Playback follow ----------
+const listEl = ref<HTMLElement | null>(null)
+const followMode = ref(true)
+let autoScrolling = false
+
+const timed = computed(() => props.transcript?.status === 'ok' && !props.transcript.untimed)
+
+const activeParagraphId = computed(() => {
+  if (!timed.value) return null
+  return paragraphAtTime(props.cleanParagraphs, props.currentTime)?.id ?? null
+})
+
+const activeRawIndex = computed(() =>
+  timed.value ? segmentIndexAtTime(segments.value, props.currentTime) : -1,
+)
+
+function scrollToActive() {
+  if (!followMode.value || !listEl.value) return
+  const el = listEl.value.querySelector<HTMLElement>('.is-playing')
+  if (!el) return
+  autoScrolling = true
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  window.setTimeout(() => (autoScrolling = false), 600)
+}
+
+watch([activeParagraphId, activeRawIndex], () => nextTick(scrollToActive))
+
+function onListScroll() {
+  selectionAction.value = null
+  if (autoScrolling) return
+  followMode.value = false
+}
+
+function resumeFollow() {
+  followMode.value = true
+  scrollToActive()
+}
+
+// ---------- Precise selection ----------
+const tpEl = ref<HTMLElement | null>(null)
+const selectionAction = ref<{ a: DomPosition; b: DomPosition; x: number; y: number } | null>(null)
+
+function domPosition(node: Node, offset: number): DomPosition | null {
+  const el = (node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement))?.closest<HTMLElement>(
+    '[data-clean-index], [data-segment-index]',
+  )
+  if (!el) return null
+  const textEl = el.querySelector<HTMLElement>('.tp__text') ?? el
+  if (!textEl.contains(node)) return null
+  const range = document.createRange()
+  range.selectNodeContents(textEl)
+  range.setEnd(node, offset)
+  const chars = range.toString().length
+  if (el.dataset.cleanIndex != null) {
+    return { kind: 'clean', index: Number(el.dataset.cleanIndex), offset: chars }
+  }
+  return { kind: 'raw', index: Number(el.dataset.segmentIndex), offset: chars }
+}
+
+function onSelectionEnd() {
+  if (props.notesEnabled) {
+    selectionAction.value = null
+    return
+  }
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) {
+    selectionAction.value = null
+    return
+  }
+  const range = sel.getRangeAt(0)
+  const a = domPosition(range.startContainer, range.startOffset)
+  const b = domPosition(range.endContainer, range.endOffset)
+  const panel = tpEl.value?.getBoundingClientRect()
+  if (!a || !b || !panel) {
+    selectionAction.value = null
+    return
+  }
+  const rect = range.getBoundingClientRect()
+  selectionAction.value = {
+    a,
+    b,
+    x: Math.max(8, Math.min(panel.width - 8, rect.left + rect.width / 2 - panel.left)),
+    y: Math.max(8, rect.top - panel.top - 6),
+  }
+}
+
+function saveSelection() {
+  if (!selectionAction.value) return
+  emit('selection', { a: selectionAction.value.a, b: selectionAction.value.b })
+  selectionAction.value = null
+  window.getSelection()?.removeAllRanges()
 }
 
 const segments = computed<TranscriptSegment[]>(() => props.transcript?.segments ?? [])
@@ -114,7 +211,13 @@ function delay(i: number) {
 </script>
 
 <template>
-  <div class="tp" @pointerdown="onPointerDown" @pointerleave="hoveredCaptureId = null">
+  <div
+    ref="tpEl"
+    class="tp"
+    @pointerdown="onPointerDown"
+    @pointerup="onSelectionEnd"
+    @pointerleave="hoveredCaptureId = null"
+  >
     <div class="tp__toolbar" @pointerdown.stop>
       <div class="tp__modes" :data-mode="viewMode" role="group" aria-label="Transcript view">
         <span class="tp__mode-pill" aria-hidden="true" />
@@ -133,6 +236,7 @@ function delay(i: number) {
           Raw
         </button>
       </div>
+      <button v-if="!followMode" class="tp__follow" @click="resumeFollow">Follow playback</button>
       <select
         v-if="tracks.length > 1"
         class="tp__lang"
@@ -149,6 +253,16 @@ function delay(i: number) {
         Import
       </button>
     </div>
+
+    <button
+      v-if="selectionAction"
+      class="tp__save-selection"
+      :style="{ left: `${selectionAction.x}px`, top: `${selectionAction.y}px` }"
+      @pointerdown.stop
+      @click.stop="saveSelection"
+    >
+      Save selection
+    </button>
 
     <div v-if="syncNotice" class="tp__sync" :class="`tp__sync--${syncNotice.kind}`" role="status">
       <span class="tp__sync-text">{{ syncNotice.text }}</span>
@@ -196,12 +310,12 @@ function delay(i: number) {
       </p>
     </div>
 
-    <div v-else-if="viewMode === 'clean'" class="tp__list" data-scrollable role="list">
+    <div v-else-if="viewMode === 'clean'" ref="listEl" class="tp__list" data-scrollable role="list" @scroll="onListScroll">
       <div
         v-for="(p, i) in cleanParagraphs"
         :key="p.id"
         class="tp__para"
-        :class="{ captured: paragraphCaptured(p), active: paragraphActive(p) }"
+        :class="{ captured: paragraphCaptured(p), active: paragraphActive(p), playing: p.id === activeParagraphId }"
         :data-clean-index="i"
         :data-segment-ids="p.segmentIds.join(',')"
         :style="{ animationDelay: delay(i) }"
@@ -233,12 +347,12 @@ function delay(i: number) {
       </div>
     </div>
 
-    <div v-else class="tp__list" data-scrollable role="list">
+    <div v-else ref="listEl" class="tp__list" data-scrollable role="list" @scroll="onListScroll">
       <div
         v-for="(s, i) in segments"
         :key="s.id"
         class="tp__seg"
-        :class="{ captured: segmentCaptured(s), active: segmentActive(s) }"
+        :class="{ captured: segmentCaptured(s), active: segmentActive(s), playing: i === activeRawIndex }"
         :data-segment-index="i"
         :data-segment-ids="s.id"
         :style="{ animationDelay: delay(i) }"
@@ -274,6 +388,7 @@ function delay(i: number) {
 
 <style scoped>
 .tp {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -355,6 +470,36 @@ function delay(i: number) {
 .tp__import:hover {
   background: var(--hover);
   color: var(--text);
+}
+.tp__follow {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tp__follow:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.tp__save-selection {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -100%);
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 11.5px;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
 }
 .tp__skeleton {
   flex: 1;
@@ -543,6 +688,10 @@ function delay(i: number) {
 .tp__seg.active {
   background: var(--capture-flash);
   border-left-color: var(--accent);
+}
+.tp__para.playing,
+.tp__seg.playing {
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .tp__time {
   position: relative;

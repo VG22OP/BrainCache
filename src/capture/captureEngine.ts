@@ -57,6 +57,7 @@ export async function captureSelection(adapter: CaptureAdapter, sel: ResolvedSel
     text: sel.text,
     ...(sel.originalText ? { originalText: sel.originalText } : {}),
     ...(sel.captureKind ? { captureKind: sel.captureKind } : {}),
+    ...(sel.captureMode ? { captureMode: sel.captureMode } : {}),
     sourceId: source.id,
     sourceType: source.type,
     sourceName: source.name,

@@ -7,7 +7,6 @@ import {
   type YouTubeLocator,
   type YouTubeObject,
   type YouTubeSummary,
-  type YouTubeSummaryKeyPoint,
   type YouTubeTranscript,
 } from '../../knowledge/models'
 import { useWorkspace } from '../../stores/workspace'
@@ -16,12 +15,14 @@ import { saveCapture } from '../../capture/captureEngine'
 import type { CaptureAdapter } from '../../capture/types'
 import { loadTranscript, saveManualTranscript } from './transcript'
 import { cleanTranscript } from './cleanTranscript'
-import { resolveSelection, type YtPosition } from './selection'
+import { resolveSelection, type DomPosition, type YtPosition } from './selection'
+import { momentParagraph } from './playback'
 import { deleteSummary, generateSummary, getCachedSummary, isSummaryStale } from './summary'
 import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
 import { formatTime, youtubeWatchUrl } from './url'
 import YouTubeTranscriptPanel from './YouTubeTranscriptPanel.vue'
 import YouTubeSummaryPanel from './YouTubeSummaryPanel.vue'
+import YouTubeSavedPanel from './YouTubeSavedPanel.vue'
 import YouTubeReflectPanel from './YouTubeReflectPanel.vue'
 import YouTubeImportDialog from './YouTubeImportDialog.vue'
 
@@ -49,6 +50,8 @@ const playerError = ref<string | null>(null)
 const duration = ref(0)
 const currentTime = ref(0)
 const playing = ref(false)
+const momentToast = ref<{ text: string; captureId: string } | null>(null)
+let momentTimer: number | undefined
 let yt: YTNamespace | null = null
 let ticker: number | undefined
 let pendingSeek: number | null = null
@@ -148,6 +151,14 @@ const cleanParagraphs = computed(() =>
 
 const captures = computed(() =>
   [...ws.captures.values()].filter((c) => c.sourceId === sourceId.value && c.locator.kind === 'youtube'),
+)
+
+/** User-saved moments and selections, excluding AI suggestions. */
+const savedCount = computed(
+  () =>
+    captures.value.filter(
+      (c) => c.captureKind !== 'ai_key_point' && c.captureKind !== 'ai_summary',
+    ).length,
 )
 
 function segmentIdsOf(c: Capture): string[] {
@@ -266,10 +277,10 @@ async function onImport(text: string) {
 }
 
 // ---------- Research tabs ----------
-type TabId = 'transcript' | 'keypoints' | 'summary' | 'reflect'
+type TabId = 'transcript' | 'saved' | 'summary' | 'reflect'
 const tabs: Array<{ id: TabId; label: string }> = [
   { id: 'transcript', label: 'Transcript' },
-  { id: 'keypoints', label: 'Key Points' },
+  { id: 'saved', label: 'Saved' },
   { id: 'summary', label: 'Summary' },
   { id: 'reflect', label: 'Reflect' },
 ]
@@ -355,30 +366,6 @@ function baseCapture(
   }
 }
 
-async function saveKeyPoint(kp: YouTubeSummaryKeyPoint) {
-  const segs = transcript.value?.segments ?? []
-  const cited = segs.filter((s) => kp.segmentIds.includes(s.id))
-  const originalText = cited.map((s) => s.text).join(' ').trim()
-  const capture = baseCapture(
-    kp.text,
-    {
-      kind: 'youtube',
-      videoId: videoId.value,
-      startTime: kp.startTime,
-      ...(kp.endTime != null ? { endTime: kp.endTime } : {}),
-      segmentIds: kp.segmentIds,
-      ...(cited.length ? { startSegment: segs.indexOf(cited[0]), endSegment: segs.indexOf(cited[cited.length - 1]) } : {}),
-    },
-    'ai_key_point',
-    originalText || undefined,
-  )
-  if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
-}
-
-async function saveSelected(points: YouTubeSummaryKeyPoint[]) {
-  for (const kp of points) await saveKeyPoint(kp)
-}
-
 /**
  * Place a whole-outline capture. Transcript-grounded summaries use the cited
  * segments; video analyses use their key-point timestamps. With neither, the
@@ -410,18 +397,134 @@ function summaryLocator(s: YouTubeSummary): YouTubeLocator {
   return { kind: 'youtube', videoId: videoId.value, startTime: 0, untimed: true }
 }
 
-async function saveOutline() {
-  const s = summary.value
-  if (!s) return
-  const capture = baseCapture(summaryText(s), summaryLocator(s), 'ai_key_point')
-  if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
-}
-
 async function saveSummary() {
   const s = summary.value
   if (!s) return
   const capture = baseCapture(summaryText(s), summaryLocator(s), 'ai_summary')
   if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
+}
+
+// ---------- Store moment ----------
+function showCaptureToast(capture: Capture) {
+  const at = capture.locator.kind === 'youtube' ? formatTime(capture.locator.startTime) : ''
+  const label = capture.captureMode === 'selection' ? 'Selection saved' : 'Moment saved'
+  momentToast.value = { text: `${label} · ${at}`, captureId: capture.id }
+  clearTimeout(momentTimer)
+  momentTimer = window.setTimeout(() => (momentToast.value = null), 6000)
+}
+
+function undoMoment() {
+  if (!momentToast.value) return
+  const id = momentToast.value.captureId
+  momentToast.value = null
+  clearTimeout(momentTimer)
+  void ws.deleteCapture(id)
+}
+
+/**
+ * One tap: save the passage at the playhead, or a timestamp-only bookmark when
+ * no reliable transcript passage exists. Never asks an LLM to invent text.
+ */
+async function storeMoment() {
+  if (!ws.canvas || !source.value) return
+  const t = currentTime.value
+  const timed = transcript.value?.status === 'ok' && !transcript.value.untimed
+  const paragraph = timed ? momentParagraph(cleanParagraphs.value, t) : null
+  const segs = transcript.value?.segments ?? []
+  let capture: Capture
+  if (paragraph) {
+    const cited = paragraph.segmentIds
+      .map((id) => segs.find((s) => s.id === id))
+      .filter((s): s is (typeof segs)[number] => !!s)
+    const originalText = cited.map((s) => s.text).join(' ').trim()
+    const first = segs.findIndex((s) => s.id === paragraph.segmentIds[0])
+    const last = segs.findIndex((s) => s.id === paragraph.segmentIds[paragraph.segmentIds.length - 1])
+    capture = {
+      id: newId(),
+      type: 'capture',
+      text: paragraph.text,
+      ...(originalText ? { originalText } : {}),
+      captureKind: 'moment',
+      captureMode: 'moment',
+      sourceId: sourceId.value,
+      sourceType: 'youtube',
+      sourceName: title.value,
+      locator: {
+        kind: 'youtube',
+        videoId: videoId.value,
+        startTime: paragraph.startTime,
+        endTime: paragraph.endTime,
+        segmentIds: paragraph.segmentIds,
+        ...(first >= 0 ? { startSegment: first } : {}),
+        ...(last >= 0 ? { endSegment: last } : {}),
+      },
+      canvasId: ws.canvas.id,
+      ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
+      createdAt: Date.now(),
+    }
+  } else {
+    capture = {
+      id: newId(),
+      type: 'capture',
+      text: 'Transcript unavailable',
+      captureKind: 'moment',
+      captureMode: 'moment',
+      transcriptUnavailable: true,
+      sourceId: sourceId.value,
+      sourceType: 'youtube',
+      sourceName: title.value,
+      locator: {
+        kind: 'youtube',
+        videoId: videoId.value,
+        startTime: t,
+        endTime: t,
+        segmentIds: [],
+      },
+      canvasId: ws.canvas.id,
+      ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
+      createdAt: Date.now(),
+    }
+  }
+  const ok = await saveCapture(capture, { noteCard: false })
+  if (ok) showCaptureToast(capture)
+}
+
+// ---------- Save selection ----------
+function toYtPosition(p: DomPosition): YtPosition {
+  return p.kind === 'clean'
+    ? { kind: 'clean', paragraph: p.index, offset: p.offset }
+    : { kind: 'raw', segment: p.index, offset: p.offset }
+}
+
+/** Save exactly the text the user selected, with its original segment range. */
+async function saveSelection(payload: { a: DomPosition; b: DomPosition }) {
+  if (!ws.canvas || !source.value) return
+  const segs = transcript.value?.segments ?? []
+  if (!segs.length) return
+  const sel = resolveSelection(
+    cleanParagraphs.value,
+    segs,
+    toYtPosition(payload.a),
+    toYtPosition(payload.b),
+  )
+  if (!sel) return
+  const capture: Capture = {
+    id: newId(),
+    type: 'capture',
+    text: sel.text,
+    ...(sel.originalText ? { originalText: sel.originalText } : {}),
+    captureKind: 'transcript_excerpt',
+    captureMode: 'selection',
+    sourceId: sourceId.value,
+    sourceType: 'youtube',
+    sourceName: title.value,
+    locator: buildLocator(sel.segmentIds, sel.startTime, sel.endTime),
+    canvasId: ws.canvas.id,
+    ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
+    createdAt: Date.now(),
+  }
+  const ok = await saveCapture(capture, { noteCard: false })
+  if (ok) showCaptureToast(capture)
 }
 
 // ---------- Notes Mode ----------
@@ -496,6 +599,7 @@ const adapter: CaptureAdapter<YtPosition> = {
       text: sel.text,
       originalText: sel.originalText,
       captureKind: 'transcript_excerpt',
+      captureMode: 'selection',
       locator: buildLocator(sel.segmentIds, sel.startTime, sel.endTime),
     }
   },
@@ -540,6 +644,7 @@ onMounted(() => {
   void loadTranscriptData()
 })
 onBeforeUnmount(() => {
+  clearTimeout(momentTimer)
   destroyPlayer()
 })
 </script>
@@ -577,7 +682,13 @@ onBeforeUnmount(() => {
           </svg>
         </a>
         <div class="yt__spacer" />
-        <button class="yt__btn yt__btn--primary" @click="openInsights">
+        <button class="yt__btn yt__btn--primary" :disabled="!ready" @click="storeMoment">
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <path d="M3 1.5h6v9L6 8.2 3 10.5z" />
+          </svg>
+          Store moment
+        </button>
+        <button class="yt__btn" @click="openInsights">
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <path d="M6 1.5 7.2 4.8 10.5 6 7.2 7.2 6 10.5 4.8 7.2 1.5 6 4.8 4.8Z" />
           </svg>
@@ -607,6 +718,7 @@ onBeforeUnmount(() => {
           @click="selectTab(t.id)"
         >
           {{ t.label }}
+          <span v-if="t.id === 'saved' && savedCount" class="yt__count">{{ savedCount }}</span>
         </button>
       </div>
       <Transition name="yt-tab" mode="out-in">
@@ -626,6 +738,7 @@ onBeforeUnmount(() => {
           :capture-by-segment="captureBySegment"
           :captures="captures"
           :video-url="videoUrl"
+          :current-time="currentTime"
           :notes-enabled="notes.enabled"
           @update:view-mode="viewMode = $event"
           @language="onLanguage"
@@ -633,25 +746,17 @@ onBeforeUnmount(() => {
           @import="openImport"
           @seek="seek"
           @point="onPoint"
+          @selection="saveSelection"
           @delete-capture="ws.deleteCapture($event)"
         />
-        <YouTubeSummaryPanel
-          v-else-if="tab === 'keypoints'"
-          id="yt-panel-keypoints"
-          key="keypoints"
+        <YouTubeSavedPanel
+          v-else-if="tab === 'saved'"
+          id="yt-panel-saved"
+          key="saved"
           role="tabpanel"
-          aria-label="Key points"
-          mode="keypoints"
-          :summary="summary"
-          :loading="summaryLoading"
-          :error="summaryError"
-          :stale="summaryStale"
-          @generate="runSummary"
+          aria-label="Saved moments"
+          :captures="captures"
           @seek="seek"
-          @save-key-point="saveKeyPoint"
-          @save-selected="saveSelected"
-          @save-outline="saveOutline"
-          @clear="clearSummary"
         />
         <YouTubeSummaryPanel
           v-else-if="tab === 'summary'"
@@ -682,6 +787,13 @@ onBeforeUnmount(() => {
         />
       </Transition>
     </aside>
+
+    <Transition name="yt-toast">
+      <div v-if="momentToast" class="yt__toast" role="status">
+        <span>{{ momentToast.text }}</span>
+        <button @click="undoMoment">Undo</button>
+      </div>
+    </Transition>
 
     <YouTubeImportDialog
       v-if="importOpen"
@@ -852,6 +964,47 @@ onBeforeUnmount(() => {
   background: var(--accent-strong);
   color: var(--accent-text);
 }
+.yt__toast {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-caption);
+  box-shadow: var(--shadow-pop);
+  z-index: 6;
+}
+.yt__toast button {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.yt__toast button:hover {
+  background: var(--hover);
+}
+.yt-toast-enter-active,
+.yt-toast-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+.yt-toast-enter-from,
+.yt-toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
 .yt__right {
   flex: 1 1 0;
   min-width: 320px;
@@ -886,6 +1039,15 @@ onBeforeUnmount(() => {
 .yt__tabs button.on {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.yt__count {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 9.5px;
+  line-height: 15px;
 }
 .yt--full {
   flex-direction: row;

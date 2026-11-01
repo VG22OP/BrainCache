@@ -1,4 +1,4 @@
-import type { CaptureKind, ID, Locator, Source } from '../knowledge/models'
+import type { CaptureKind, CaptureMode, ID, Locator, Source } from '../knowledge/models'
 
 /**
  * Implemented by each source viewer (PDF now; video/web later). Notes Mode
@@ -20,5 +20,6 @@ export interface ResolvedSelection {
   /** Raw source text behind a cleaned excerpt or AI key point. */
   originalText?: string
   captureKind?: CaptureKind
+  captureMode?: CaptureMode
   locator: Locator
 }

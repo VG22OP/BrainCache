@@ -344,6 +344,17 @@ export const useWorkspace = defineStore('workspace', () => {
     persist(db.captures.update(captureId, { knowledgePageId }), 'Could not link the capture')
   }
 
+  /** Edit a saved moment or selection; the caller re-syncs it to Notion. */
+  function updateCaptureText(captureId: ID, text: string): Capture | null {
+    const c = captures.get(captureId)
+    const next = text.trim()
+    if (!c || !next || c.text === next) return null
+    const updated: Capture = { ...c, text: next }
+    captures.set(captureId, updated)
+    persist(db.captures.put(updated), 'Could not save the capture')
+    return updated
+  }
+
   // ---------- Topics ----------
   // Topics are a local, many-to-many view over captures. Deleting a topic
   // removes its links only; the captures themselves are never touched.
@@ -593,6 +604,7 @@ export const useWorkspace = defineStore('workspace', () => {
     setSourceLastPage,
     setSourceKnowledgePage,
     setCaptureKnowledgePage,
+    updateCaptureText,
     createTopic,
     updateTopic,
     renameTopic,

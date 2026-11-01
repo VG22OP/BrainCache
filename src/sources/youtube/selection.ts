@@ -15,6 +15,13 @@ export interface RawPosition {
 
 export type YtPosition = CleanPosition | RawPosition
 
+/** A DOM selection position, before it is resolved against the transcript. */
+export interface DomPosition {
+  kind: 'clean' | 'raw'
+  index: number
+  offset: number
+}
+
 export interface ResolvedYtSelection {
   text: string
   originalText: string
