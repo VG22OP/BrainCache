@@ -167,6 +167,35 @@ export interface CaptureTopic {
   createdAt: number
 }
 
+// ---------- Personal thoughts ----------
+
+export type ThoughtVersionKind = 'initial' | 'edit' | 'reflection'
+
+/** A user's own note about a topic, capture or source. */
+export interface PersonalThought {
+  id: ID
+  /** The current text; every earlier text stays in ThoughtVersion. */
+  text: string
+  topicId?: ID
+  captureId?: ID
+  sourceId?: ID
+  createdAt: number
+  updatedAt: number
+  /** Number of the current version. */
+  version: number
+}
+
+/** An immutable snapshot of a thought. Versions are never deleted. */
+export interface ThoughtVersion {
+  /** `${thoughtId}:${version}` */
+  id: string
+  thoughtId: ID
+  version: number
+  text: string
+  kind: ThoughtVersionKind
+  createdAt: number
+}
+
 // ---------- YouTube transcripts and video intelligence ----------
 
 export interface TranscriptSegment {

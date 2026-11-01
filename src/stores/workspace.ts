@@ -11,7 +11,10 @@ import {
   type ID,
   type NoteObject,
   type PdfObject,
+  type PersonalThought,
   type Source,
+  type ThoughtVersion,
+  type ThoughtVersionKind,
   type Topic,
   type YouTubeObject,
   type YouTubeSource,
@@ -33,6 +36,8 @@ export const useWorkspace = defineStore('workspace', () => {
   const captures = shallowReactive(new Map<ID, Capture>())
   const topics = shallowReactive(new Map<ID, Topic>())
   const captureTopics = shallowReactive(new Map<string, CaptureTopic>())
+  const thoughts = shallowReactive(new Map<ID, PersonalThought>())
+  const thoughtVersions = shallowReactive(new Map<string, ThoughtVersion>())
   const error = ref<string | null>(null)
   let topZ = 0
 
@@ -58,12 +63,14 @@ export const useWorkspace = defineStore('workspace', () => {
       await db.canvases.put(c)
     }
     canvas.value = c
-    const [objs, srcs, caps, tps, links] = await Promise.all([
+    const [objs, srcs, caps, tps, links, ths, vers] = await Promise.all([
       db.objects.where('canvasId').equals(c.id).toArray(),
       db.sources.toArray(),
       db.captures.where('canvasId').equals(c.id).toArray(),
       db.topics.toArray(),
       db.captureTopics.toArray(),
+      db.personalThoughts.toArray(),
+      db.thoughtVersions.toArray(),
     ])
     for (const o of objs) {
       objects.set(o.id, o)
@@ -73,6 +80,8 @@ export const useWorkspace = defineStore('workspace', () => {
     for (const cap of caps) captures.set(cap.id, cap)
     for (const t of tps) topics.set(t.id, t)
     for (const link of links) captureTopics.set(link.id, link)
+    for (const th of ths) thoughts.set(th.id, th)
+    for (const v of vers) thoughtVersions.set(v.id, v)
   }
 
   // Objects are replaced (not mutated) so shallowReactive consumers re-render.
@@ -437,6 +446,114 @@ export const useWorkspace = defineStore('workspace', () => {
     return [...ids].map((id) => sources.get(id)).filter((s): s is Source => !!s)
   }
 
+  // ---------- Personal thoughts ----------
+  // Every edit writes a new immutable ThoughtVersion. Versions are never
+  // deleted, so the original wording always survives.
+
+  function createThought(input: {
+    text: string
+    topicId?: ID
+    captureId?: ID
+    sourceId?: ID
+    kind?: ThoughtVersionKind
+  }): PersonalThought | null {
+    const text = input.text.trim()
+    if (!text) return null
+    const now = Date.now()
+    const thought: PersonalThought = {
+      id: newId(),
+      text,
+      ...(input.topicId ? { topicId: input.topicId } : {}),
+      ...(input.captureId ? { captureId: input.captureId } : {}),
+      ...(input.sourceId ? { sourceId: input.sourceId } : {}),
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+    }
+    const version: ThoughtVersion = {
+      id: `${thought.id}:1`,
+      thoughtId: thought.id,
+      version: 1,
+      text,
+      kind: input.kind ?? 'initial',
+      createdAt: now,
+    }
+    thoughts.set(thought.id, thought)
+    thoughtVersions.set(version.id, version)
+    persist(
+      db.transaction('rw', db.personalThoughts, db.thoughtVersions, async () => {
+        await db.personalThoughts.put(thought)
+        await db.thoughtVersions.put(version)
+      }),
+      'Could not save the thought',
+    )
+    return thought
+  }
+
+  function updateThought(
+    id: ID,
+    text: string,
+    kind: 'edit' | 'reflection' = 'edit',
+  ): PersonalThought | null {
+    const t = thoughts.get(id)
+    const nextText = text.trim()
+    if (!t || !nextText) return null
+    if (nextText === t.text) return t
+    const now = Date.now()
+    const versionNumber = t.version + 1
+    const next: PersonalThought = { ...t, text: nextText, updatedAt: now, version: versionNumber }
+    const version: ThoughtVersion = {
+      id: `${id}:${versionNumber}`,
+      thoughtId: id,
+      version: versionNumber,
+      text: nextText,
+      kind,
+      createdAt: now,
+    }
+    thoughts.set(id, next)
+    thoughtVersions.set(version.id, version)
+    persist(
+      db.transaction('rw', db.personalThoughts, db.thoughtVersions, async () => {
+        await db.personalThoughts.put(next)
+        await db.thoughtVersions.put(version)
+      }),
+      'Could not save the thought',
+    )
+    return next
+  }
+
+  /** Bring an old wording back as a new version; nothing is overwritten. */
+  function restoreThoughtVersion(thoughtId: ID, version: number): PersonalThought | null {
+    const v = thoughtVersions.get(`${thoughtId}:${version}`)
+    if (!v) return null
+    return updateThought(thoughtId, v.text, 'edit')
+  }
+
+  function versionsForThought(thoughtId: ID): ThoughtVersion[] {
+    return [...thoughtVersions.values()]
+      .filter((v) => v.thoughtId === thoughtId)
+      .sort((a, b) => b.version - a.version)
+  }
+
+  function thoughtsForTopic(topicId: ID): PersonalThought[] {
+    const captureIds = new Set(capturesForTopic(topicId).map((c) => c.id))
+    return [...thoughts.values()]
+      .filter((t) => t.topicId === topicId || (!!t.captureId && captureIds.has(t.captureId)))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  function thoughtsForCapture(captureId: ID): PersonalThought[] {
+    return [...thoughts.values()]
+      .filter((t) => t.captureId === captureId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  function thoughtsForSource(sourceId: ID): PersonalThought[] {
+    return [...thoughts.values()]
+      .filter((t) => t.sourceId === sourceId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
   async function getSourceFile(sourceId: ID): Promise<Blob> {
     const s = sources.get(sourceId)
     if (!s || s.type !== 'pdf') throw new Error('Unknown PDF source')
@@ -452,6 +569,8 @@ export const useWorkspace = defineStore('workspace', () => {
     captures,
     topics,
     captureTopics,
+    thoughts,
+    thoughtVersions,
     error,
     load,
     updateObject,
@@ -484,6 +603,13 @@ export const useWorkspace = defineStore('workspace', () => {
     topicsForCapture,
     capturesForTopic,
     sourcesForTopic,
+    createThought,
+    updateThought,
+    restoreThoughtVersion,
+    versionsForThought,
+    thoughtsForTopic,
+    thoughtsForCapture,
+    thoughtsForSource,
     getSourceFile,
   }
 })

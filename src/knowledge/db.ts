@@ -6,10 +6,12 @@ import type {
   CaptureTopic,
   KnowledgeContent,
   KnowledgePage,
+  PersonalThought,
   ProviderConnection,
   Source,
   StoredFile,
   SyncRecord,
+  ThoughtVersion,
   Topic,
   YouTubeSummary,
   YouTubeTranscript,
@@ -29,6 +31,8 @@ class BrainCacheDB extends Dexie {
   youtubeSummaries!: Table<YouTubeSummary, string>
   topics!: Table<Topic, string>
   captureTopics!: Table<CaptureTopic, string>
+  personalThoughts!: Table<PersonalThought, string>
+  thoughtVersions!: Table<ThoughtVersion, string>
 
   constructor() {
     super('braincache')
@@ -59,6 +63,11 @@ class BrainCacheDB extends Dexie {
     this.version(5).stores({
       topics: 'id, name, updatedAt',
       captureTopics: 'id, topicId, captureId, [topicId+captureId]',
+    })
+    // v6: personal thoughts and their immutable version history.
+    this.version(6).stores({
+      personalThoughts: 'id, topicId, captureId, sourceId, updatedAt',
+      thoughtVersions: 'id, thoughtId, version, [thoughtId+version]',
     })
   }
 }

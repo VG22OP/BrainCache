@@ -2,8 +2,9 @@
 import { computed, nextTick, ref } from 'vue'
 import { useTopicView } from '../../knowledge/topicView'
 import { useWorkspace } from '../../stores/workspace'
-import type { Capture, ID, Source } from '../../knowledge/models'
+import type { Capture, ID, PersonalThought, Source } from '../../knowledge/models'
 import { formatTime } from '../../sources/youtube/url'
+import ThoughtEditor from './ThoughtEditor.vue'
 
 const emit = defineEmits<{
   back: []
@@ -17,6 +18,7 @@ const ws = useWorkspace()
 const topic = computed(() => (openTopicId.value ? ws.topics.get(openTopicId.value) ?? null : null))
 const captures = computed(() => (topic.value ? ws.capturesForTopic(topic.value.id) : []))
 const sources = computed(() => (topic.value ? ws.sourcesForTopic(topic.value.id) : []))
+const thoughts = computed(() => (topic.value ? ws.thoughtsForTopic(topic.value.id) : []))
 const assignedIds = computed(() => new Set(captures.value.map((c) => c.id)))
 
 // ---------- Rename ----------
@@ -92,6 +94,23 @@ function sourceKind(s: Source) {
 
 function sourceCaptureCount(s: Source) {
   return captures.value.filter((c) => c.sourceId === s.id).length
+}
+
+// ---------- Thoughts ----------
+const thoughtEditorOpen = ref(false)
+const editingThoughtId = ref<ID | null>(null)
+
+function openThoughtEditor(thoughtId: ID | null = null) {
+  editingThoughtId.value = thoughtId
+  thoughtEditorOpen.value = true
+}
+
+function onThoughtSaved(_thought: PersonalThought) {
+  thoughtEditorOpen.value = false
+}
+
+function formatDate(ts: number) {
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 </script>
 
@@ -207,9 +226,35 @@ function sourceCaptureCount(s: Source) {
         </section>
 
         <section class="block">
-          <h2>Thoughts</h2>
-          <p class="muted">Personal thoughts about this topic will appear here.</p>
+          <div class="block__head">
+            <h2>Thoughts</h2>
+            <button class="add-thought" @click="openThoughtEditor()">Add a thought</button>
+          </div>
+          <p v-if="!thoughts.length" class="muted">
+            Personal thoughts about this topic will appear here.
+          </p>
+          <ul v-else class="thoughts">
+            <li v-for="t in thoughts" :key="t.id" class="thought">
+              <p class="thought__text">{{ t.text }}</p>
+              <div class="thought__foot">
+                <span class="thought__meta">
+                  {{ t.version }} {{ t.version === 1 ? 'version' : 'versions' }} ·
+                  {{ formatDate(t.updatedAt) }}
+                </span>
+                <button @click="openThoughtEditor(t.id)">Edit</button>
+              </div>
+            </li>
+          </ul>
         </section>
+
+        <ThoughtEditor
+          v-if="thoughtEditorOpen"
+          :thought-id="editingThoughtId"
+          :topic-id="topic.id"
+          heading="Thought on this topic"
+          @close="thoughtEditorOpen = false"
+          @saved="onThoughtSaved"
+        />
       </div>
     </div>
   </article>
@@ -480,6 +525,74 @@ h1 {
   font-weight: 650;
   letter-spacing: 0.07em;
   text-transform: uppercase;
+}
+.block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.block__head h2 {
+  margin: 0;
+}
+.add-thought {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.add-thought:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+.thoughts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.thought {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.thought__text {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thought__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.thought__meta {
+  flex: 1;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.thought__foot button {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.thought__foot button:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
 }
 ul {
   list-style: none;
