@@ -21,7 +21,7 @@ import { describeLibrary, getBlockChildren, getPageContent, listChildPages, list
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
 import { summarizeTranscript, SummaryError, summaryConfigured } from './ai.js'
 import { analyzeVideo, geminiConfigured } from './gemini.js'
-import { extractiveSummary } from './extractive.js'
+import { extractiveSummary, type ExtractiveParagraph } from './extractive.js'
 import { reflectOnVideo, type ReflectionInput } from './reflect.js'
 
 /**
@@ -176,7 +176,14 @@ app.get('/api/youtube/:videoId', async (c) => {
 })
 
 app.post('/api/youtube/:videoId/summary', async (c) => {
-  const body = await c.req.json<{ url?: string; title?: string; duration?: number; untimed?: boolean; segments?: TranscriptSegment[] }>()
+  const body = await c.req.json<{
+    url?: string
+    title?: string
+    duration?: number
+    untimed?: boolean
+    segments?: TranscriptSegment[]
+    paragraphs?: ExtractiveParagraph[]
+  }>()
   const videoId = c.req.param('videoId')
   if (geminiConfigured()) {
     return c.json(
@@ -204,6 +211,7 @@ app.post('/api/youtube/:videoId/summary', async (c) => {
       videoId,
       title: body.title,
       segments: body.segments ?? [],
+      paragraphs: body.paragraphs,
       untimed: body.untimed,
     }),
   )

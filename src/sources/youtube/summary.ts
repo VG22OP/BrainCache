@@ -1,5 +1,5 @@
 import { db } from '../../knowledge/db'
-import type { TranscriptSegment, YouTubeSummary } from '../../knowledge/models'
+import type { CleanParagraph, TranscriptSegment, YouTubeSummary } from '../../knowledge/models'
 
 export interface SummaryRequest {
   videoId: string
@@ -10,6 +10,8 @@ export interface SummaryRequest {
   /** The transcript has no timestamps; transcript-based key points cannot be placed. */
   untimed?: boolean
   segments: TranscriptSegment[]
+  /** Cleaned paragraphs, used by the extractive fallback for readable sentences. */
+  paragraphs?: CleanParagraph[]
 }
 
 export class SummaryServiceError extends Error {
@@ -32,6 +34,7 @@ export async function generateSummary(req: SummaryRequest): Promise<YouTubeSumma
       duration: req.duration,
       untimed: req.untimed,
       segments: req.segments,
+      paragraphs: req.paragraphs,
     }),
   })
   const body = await res.json().catch(() => null)
@@ -47,9 +50,16 @@ export async function getCachedSummary(videoId: string): Promise<YouTubeSummary 
   return db.youtubeSummaries.get(videoId)
 }
 
+/** Bumped when the extractive algorithm changes. */
+const EXTRACTIVE_SCHEMA_VERSION = 2
+
 export function isSummaryStale(summary: YouTubeSummary, transcriptHash: string): boolean {
   // Video analysis is grounded in the video itself, not in a transcript hash.
   if (summary.analysisSource === 'gemini') return false
+  // Older extractive summaries used raw caption fragments; regenerate them.
+  if (summary.analysisSource === 'extractive' && summary.schemaVersion !== EXTRACTIVE_SCHEMA_VERSION) {
+    return true
+  }
   return summary.transcriptHash !== transcriptHash
 }
 

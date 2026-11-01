@@ -293,6 +293,7 @@ async function runSummary() {
       duration: sourceDuration.value || duration.value || undefined,
       untimed: t?.untimed === true,
       segments: t?.status === 'ok' ? t.segments : [],
+      paragraphs: t?.status === 'ok' ? cleanParagraphs.value : [],
     })
     summary.value = s
     summaryStale.value = false
@@ -307,6 +308,12 @@ async function runSummary() {
 function openInsights() {
   tab.value = 'summary'
   if (!summary.value || summaryStale.value) void runSummary()
+}
+
+/** Switching to Summary regenerates a stale or missing analysis. */
+function selectTab(id: TabId) {
+  tab.value = id
+  if (id === 'summary' && (!summary.value || summaryStale.value)) void runSummary()
 }
 
 async function clearSummary() {
@@ -597,7 +604,7 @@ onBeforeUnmount(() => {
           :aria-controls="`yt-panel-${t.id}`"
           :aria-selected="tab === t.id"
           :class="{ on: tab === t.id }"
-          @click="tab = t.id"
+          @click="selectTab(t.id)"
         >
           {{ t.label }}
         </button>

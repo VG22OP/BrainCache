@@ -279,6 +279,8 @@ export interface YouTubeSummary {
   transcriptHash: string
   /** Whether the analysis came from the video itself, its transcript, or extraction. */
   analysisSource?: 'gemini' | 'transcript' | 'extractive'
+  /** Bumped when the extractive algorithm changes, so old caches regenerate. */
+  schemaVersion?: number
   provider: string
   model?: string
   createdAt: number
