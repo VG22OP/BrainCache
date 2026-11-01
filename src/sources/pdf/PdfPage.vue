@@ -52,17 +52,45 @@ let textGeneration = 0
 const cssW = computed(() => props.size.width * props.scale)
 const cssH = computed(() => props.size.height * props.scale)
 
-/** One delete button per capture on this page, even when it spans several lines. */
-const deleteTargets = computed(() => {
-  const seen = new Set<string>()
-  const out: { id: string; rect: NormRect }[] = []
-  for (const h of props.highlights) {
-    if (seen.has(h.id)) continue
-    seen.add(h.id)
-    out.push(h)
+/** The saved capture under the pointer, if any. */
+const hovered = ref<{ id: string; rect: NormRect } | null>(null)
+
+function onPointerMove(e: PointerEvent) {
+  if (!props.deletable) return
+  // Keep the button alive while the pointer is on it, even though it sits
+  // partly outside the highlight rectangle.
+  if ((e.target as HTMLElement).closest?.('.mark__delete')) return
+  const box = pageEl.value?.getBoundingClientRect()
+  if (!box) return
+  const x = (e.clientX - box.left) / box.width
+  const y = (e.clientY - box.top) / box.height
+  const hit = props.highlights.find(
+    (h) => x >= h.rect.x && x <= h.rect.x + h.rect.w && y >= h.rect.y && y <= h.rect.y + h.rect.h,
+  )
+  if (!hit) {
+    if (hovered.value) hovered.value = null
+  } else if (hovered.value?.id !== hit.id || hovered.value.rect !== hit.rect) {
+    hovered.value = { id: hit.id, rect: hit.rect }
   }
-  return out
-})
+}
+
+function onPointerLeave() {
+  hovered.value = null
+}
+
+function onDelete() {
+  const h = hovered.value
+  if (!h) return
+  hovered.value = null
+  emit('delete-capture', h.id)
+}
+
+watch(
+  () => props.deletable,
+  (on) => {
+    if (!on) hovered.value = null
+  },
+)
 
 async function renderCanvas() {
   const gen = ++canvasGeneration
@@ -241,6 +269,8 @@ const deleteStyle = (r: NormRect) => ({
     class="pdf-page"
     :data-page="pageNumber"
     :style="{ width: `${cssW}px`, height: `${cssH}px`, '--total-scale-factor': scale }"
+    @pointermove="onPointerMove"
+    @pointerleave="onPointerLeave"
   >
     <div ref="canvasHost" class="pdf-page__canvas" />
     <div class="pdf-page__marks">
@@ -248,17 +278,15 @@ const deleteStyle = (r: NormRect) => ({
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
     </div>
     <div ref="textHost" class="pdf-page__text" />
-    <div v-if="deletable" class="pdf-page__deletes">
+    <div v-if="deletable && hovered" class="pdf-page__deletes">
       <button
-        v-for="h in deleteTargets"
-        :key="'d' + h.id"
         type="button"
         class="mark__delete"
-        :style="deleteStyle(h.rect)"
+        :style="deleteStyle(hovered.rect)"
         title="Delete capture"
         aria-label="Delete capture"
         @pointerdown.stop
-        @click.stop="emit('delete-capture', h.id)"
+        @click.stop="onDelete"
       >
         ×
       </button>
@@ -312,13 +340,6 @@ const deleteStyle = (r: NormRect) => ({
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 120ms, visibility 120ms;
-}
-.pdf-page:hover .pdf-page__deletes {
-  opacity: 1;
-  visibility: visible;
 }
 .mark__delete {
   position: absolute;
