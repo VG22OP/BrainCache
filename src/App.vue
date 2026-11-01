@@ -100,10 +100,21 @@ function focusObject(objectId: ID) {
 
 /** From a capture in the reader to its exact place in the source PDF. */
 function jumpToCapture(c: Capture) {
-  const pdf = [...ws.objects.values()].find((o) => o.type === 'pdf' && o.data.sourceId === c.sourceId)
+  let pdf = [...ws.objects.values()].find((o) => o.type === 'pdf' && o.data.sourceId === c.sourceId)
   if (!pdf) {
-    ws.error = `“${c.sourceName}” isn’t on the canvas.`
-    return
+    const source = ws.sources.get(c.sourceId)
+    if (!source) {
+      ws.error = `“${c.sourceName}” isn’t available in this workspace.`
+      return
+    }
+    // The source is already stored locally; give it a canvas window again.
+    const size = getObjectType('pdf').defaultSize
+    const center = view.viewportCenterWorld()
+    pdf = ws.addPdfObject(source.id, { x: center.x - size.w / 2, y: center.y - size.h / 2 }) ?? undefined
+    if (!pdf) {
+      ws.error = `Could not open “${c.sourceName}”.`
+      return
+    }
   }
   focusObject(pdf.id)
   notes.revealCapture(c.sourceId, c.locator)

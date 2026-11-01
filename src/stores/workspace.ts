@@ -105,6 +105,26 @@ export const useWorkspace = defineStore('workspace', () => {
     cameraTimer = window.setTimeout(() => persist(db.canvases.put(snapshot), 'Could not save view'), 400)
   }
 
+  /** Add a canvas window for a PDF source that is already stored locally. */
+  function addPdfObject(sourceId: ID, at: { x: number; y: number }) {
+    const source = sources.get(sourceId)
+    if (!source) return null
+    const size = getObjectType('pdf').defaultSize
+    const obj: PdfObject = {
+      id: newId(),
+      canvasId: canvas.value!.id,
+      type: 'pdf',
+      x: at.x,
+      y: at.y,
+      w: size.w,
+      h: size.h,
+      z: ++topZ,
+      data: { sourceId },
+    }
+    putObject(obj)
+    return obj
+  }
+
   async function addPdf(file: File, at: { x: number; y: number }, fingerprint: string, pageCount: number) {
     // Same book opened twice keeps one identity (and its captures).
     let source = (await db.sources.where('fingerprint').equals(fingerprint).first()) ?? null
@@ -126,19 +146,8 @@ export const useWorkspace = defineStore('workspace', () => {
       })
     }
     sources.set(source.id, source)
-    const size = getObjectType('pdf').defaultSize
-    const obj: PdfObject = {
-      id: newId(),
-      canvasId: canvas.value!.id,
-      type: 'pdf',
-      x: at.x,
-      y: at.y,
-      w: size.w,
-      h: size.h,
-      z: ++topZ,
-      data: { sourceId: source.id },
-    }
-    putObject(obj)
+    const obj = addPdfObject(source.id, at)
+    if (!obj) throw new Error('Could not add the PDF')
     return obj
   }
 
@@ -258,6 +267,7 @@ export const useWorkspace = defineStore('workspace', () => {
     bringToFront,
     saveCamera,
     addPdf,
+    addPdfObject,
     addNote,
     updateNoteText,
     addCapture,

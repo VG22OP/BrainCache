@@ -6,7 +6,7 @@ import CaptureTargetPicker from '../../ui/knowledge/CaptureTargetPicker.vue'
 import { acquireDocument, getPageText, releaseDocument, type PDFDocumentProxy, type PageTextItem } from './pdfjs'
 import { comparePositions, extractText, hitTestPage, selectionRects, type PdfPosition } from './textSelection'
 import { usePdfZoom } from './usePdfZoom'
-import type { NormRect, PdfObject } from '../../knowledge/models'
+import type { ID, Locator, NormRect, PdfObject } from '../../knowledge/models'
 import type { CaptureAdapter } from '../../capture/types'
 import { useWorkspace } from '../../stores/workspace'
 import { useCanvasView } from '../../canvas/canvasView'
@@ -246,7 +246,17 @@ async function load() {
     const last = source.value?.lastPage ?? 1
     if (props.fullscreen && fitMode.value) zoom.fitWidth(last)
     await nextTick()
-    scrollToPage(last, 'instant')
+    const reveal = notes.reveal
+    if (pendingReveal) {
+      applyPendingReveal()
+    } else if (reveal && reveal.sourceId === sourceId.value && reveal.locator.kind === 'pdf') {
+      if (!applyReveal(reveal)) {
+        pendingReveal = null
+        scrollToPage(last, 'instant')
+      }
+    } else {
+      scrollToPage(last, 'instant')
+    }
   } catch (e) {
     console.error(e)
     error.value = e instanceof Error ? e.message : 'Could not open PDF'
@@ -398,16 +408,41 @@ function onPointerDown(e: PointerEvent) {
 }
 
 // ---------- Reveal (note → exact place in the book) ----------
+let pendingReveal: { page: number; offset: number; rects: { page: number; rect: NormRect }[] } | null = null
+
+/** Scroll to a capture's page; if the document is still loading, remember it. */
+function applyReveal(r: { sourceId: ID; locator: Locator }): boolean {
+  if (r.sourceId !== sourceId.value || r.locator.kind !== 'pdf') return false
+  const p = r.locator.page
+  const first = r.locator.rects.find((x) => x.page === p)
+  const offset = first ? Math.max(0, first.rect.y * sizeOf(p).height * scaleOf(p) - 80) : 0
+  const el = scroller.value
+  const pe = el?.querySelector<HTMLElement>(`.pdf-page[data-page="${p}"]`)
+  if (!el || !pe) {
+    pendingReveal = { page: p, offset, rects: r.locator.rects }
+    return false
+  }
+  pendingReveal = null
+  scrollToPage(p, 'smooth', offset)
+  revealFlash.value = r.locator.rects
+  setTimeout(() => (revealFlash.value = []), 1600)
+  return true
+}
+
+function applyPendingReveal() {
+  const r = pendingReveal
+  if (!r) return false
+  pendingReveal = null
+  scrollToPage(r.page, 'smooth', r.offset)
+  revealFlash.value = r.rects
+  setTimeout(() => (revealFlash.value = []), 1600)
+  return true
+}
+
 watch(
   () => notes.reveal,
   (r) => {
-    if (!r || r.sourceId !== sourceId.value || r.locator.kind !== 'pdf') return
-    const first = r.locator.rects.find((x) => x.page === r.locator.page)
-    const p = r.locator.page
-    const offset = first ? first.rect.y * sizeOf(p).height * scaleOf(p) - 80 : 0
-    scrollToPage(p, 'smooth', Math.max(0, offset))
-    revealFlash.value = r.locator.rects
-    setTimeout(() => (revealFlash.value = []), 1600)
+    if (r) applyReveal(r)
   },
 )
 
