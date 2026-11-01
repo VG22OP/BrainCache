@@ -174,7 +174,9 @@ function reset() {
       </section>
 
       <div class="rp__save">
-        <button class="rp__btn rp__btn--primary" @click="openSave">Save as thought</button>
+        <button class="rp__btn rp__btn--primary" :disabled="saved" @click="openSave">
+          Save as thought
+        </button>
         <span v-if="saved" class="rp__saved" role="status">Saved as a thought.</span>
       </div>
       <p class="rp__note">
