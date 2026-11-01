@@ -7,10 +7,12 @@ import {
   type Canvas,
   type CanvasObject,
   type Capture,
+  type CaptureTopic,
   type ID,
   type NoteObject,
   type PdfObject,
   type Source,
+  type Topic,
   type YouTubeObject,
   type YouTubeSource,
 } from '../knowledge/models'
@@ -29,6 +31,8 @@ export const useWorkspace = defineStore('workspace', () => {
   const objects = shallowReactive(new Map<ID, CanvasObject>())
   const sources = shallowReactive(new Map<ID, Source>())
   const captures = shallowReactive(new Map<ID, Capture>())
+  const topics = shallowReactive(new Map<ID, Topic>())
+  const captureTopics = shallowReactive(new Map<string, CaptureTopic>())
   const error = ref<string | null>(null)
   let topZ = 0
 
@@ -54,10 +58,12 @@ export const useWorkspace = defineStore('workspace', () => {
       await db.canvases.put(c)
     }
     canvas.value = c
-    const [objs, srcs, caps] = await Promise.all([
+    const [objs, srcs, caps, tps, links] = await Promise.all([
       db.objects.where('canvasId').equals(c.id).toArray(),
       db.sources.toArray(),
       db.captures.where('canvasId').equals(c.id).toArray(),
+      db.topics.toArray(),
+      db.captureTopics.toArray(),
     ])
     for (const o of objs) {
       objects.set(o.id, o)
@@ -65,6 +71,8 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     for (const s of srcs) sources.set(s.id, s)
     for (const cap of caps) captures.set(cap.id, cap)
+    for (const t of tps) topics.set(t.id, t)
+    for (const link of links) captureTopics.set(link.id, link)
   }
 
   // Objects are replaced (not mutated) so shallowReactive consumers re-render.
@@ -327,6 +335,108 @@ export const useWorkspace = defineStore('workspace', () => {
     persist(db.captures.update(captureId, { knowledgePageId }), 'Could not link the capture')
   }
 
+  // ---------- Topics ----------
+  // Topics are a local, many-to-many view over captures. Deleting a topic
+  // removes its links only; the captures themselves are never touched.
+
+  function createTopic(name: string, description?: string): Topic | null {
+    const trimmed = name.trim()
+    if (!trimmed) return null
+    const now = Date.now()
+    const topic: Topic = {
+      id: newId(),
+      name: trimmed,
+      ...(description?.trim() ? { description: description.trim() } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }
+    topics.set(topic.id, topic)
+    persist(db.topics.put(topic), 'Could not save the topic')
+    return topic
+  }
+
+  function updateTopic(id: ID, patch: { name?: string; description?: string }) {
+    const t = topics.get(id)
+    if (!t) return
+    const name = patch.name?.trim()
+    if (patch.name !== undefined && !name) return
+    const next: Topic = {
+      ...t,
+      ...(name ? { name } : {}),
+      ...(patch.description !== undefined ? { description: patch.description.trim() || undefined } : {}),
+      updatedAt: Date.now(),
+    }
+    topics.set(id, next)
+    persist(db.topics.put(next), 'Could not save the topic')
+  }
+
+  function renameTopic(id: ID, name: string) {
+    updateTopic(id, { name })
+  }
+
+  async function deleteTopic(id: ID) {
+    if (!topics.has(id)) return
+    topics.delete(id)
+    for (const link of [...captureTopics.values()]) {
+      if (link.topicId === id) captureTopics.delete(link.id)
+    }
+    await db
+      .transaction('rw', db.topics, db.captureTopics, async () => {
+        await db.topics.delete(id)
+        await db.captureTopics.where('topicId').equals(id).delete()
+      })
+      .catch((e) => reportError('Could not delete the topic', e))
+  }
+
+  function assignCaptureToTopic(captureId: ID, topicId: ID) {
+    if (!captures.has(captureId) || !topics.has(topicId)) return
+    const id = `${topicId}:${captureId}`
+    if (captureTopics.has(id)) return
+    const link: CaptureTopic = { id, topicId, captureId, createdAt: Date.now() }
+    captureTopics.set(id, link)
+    persist(db.captureTopics.put(link), 'Could not file the capture')
+  }
+
+  function unassignCaptureFromTopic(captureId: ID, topicId: ID) {
+    const id = `${topicId}:${captureId}`
+    if (!captureTopics.has(id)) return
+    captureTopics.delete(id)
+    persist(db.captureTopics.delete(id), 'Could not unfile the capture')
+  }
+
+  /** Replace a capture's topics in one call (used by the assignment picker). */
+  function setCaptureTopics(captureId: ID, topicIds: ID[]) {
+    const wanted = new Set(topicIds)
+    for (const link of [...captureTopics.values()]) {
+      if (link.captureId === captureId && !wanted.has(link.topicId)) {
+        unassignCaptureFromTopic(captureId, link.topicId)
+      }
+    }
+    for (const topicId of wanted) assignCaptureToTopic(captureId, topicId)
+  }
+
+  function topicsForCapture(captureId: ID): Topic[] {
+    return [...captureTopics.values()]
+      .filter((l) => l.captureId === captureId)
+      .map((l) => topics.get(l.topicId))
+      .filter((t): t is Topic => !!t)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  }
+
+  function capturesForTopic(topicId: ID): Capture[] {
+    return [...captureTopics.values()]
+      .filter((l) => l.topicId === topicId)
+      .map((l) => captures.get(l.captureId))
+      .filter((c): c is Capture => !!c)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** Distinct sources behind a topic's captures. */
+  function sourcesForTopic(topicId: ID): Source[] {
+    const ids = new Set(capturesForTopic(topicId).map((c) => c.sourceId))
+    return [...ids].map((id) => sources.get(id)).filter((s): s is Source => !!s)
+  }
+
   async function getSourceFile(sourceId: ID): Promise<Blob> {
     const s = sources.get(sourceId)
     if (!s || s.type !== 'pdf') throw new Error('Unknown PDF source')
@@ -340,6 +450,8 @@ export const useWorkspace = defineStore('workspace', () => {
     objects,
     sources,
     captures,
+    topics,
+    captureTopics,
     error,
     load,
     updateObject,
@@ -362,6 +474,16 @@ export const useWorkspace = defineStore('workspace', () => {
     setSourceLastPage,
     setSourceKnowledgePage,
     setCaptureKnowledgePage,
+    createTopic,
+    updateTopic,
+    renameTopic,
+    deleteTopic,
+    assignCaptureToTopic,
+    unassignCaptureFromTopic,
+    setCaptureTopics,
+    topicsForCapture,
+    capturesForTopic,
+    sourcesForTopic,
     getSourceFile,
   }
 })

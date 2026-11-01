@@ -3,12 +3,14 @@ import type {
   Canvas,
   CanvasObject,
   Capture,
+  CaptureTopic,
   KnowledgeContent,
   KnowledgePage,
   ProviderConnection,
   Source,
   StoredFile,
   SyncRecord,
+  Topic,
   YouTubeSummary,
   YouTubeTranscript,
 } from './models'
@@ -25,6 +27,8 @@ class BrainCacheDB extends Dexie {
   knowledgeContent!: Table<KnowledgeContent, string>
   youtubeTranscripts!: Table<YouTubeTranscript, string>
   youtubeSummaries!: Table<YouTubeSummary, string>
+  topics!: Table<Topic, string>
+  captureTopics!: Table<CaptureTopic, string>
 
   constructor() {
     super('braincache')
@@ -50,6 +54,11 @@ class BrainCacheDB extends Dexie {
     this.version(4).stores({
       youtubeTranscripts: 'videoId, fetchedAt',
       youtubeSummaries: 'videoId, createdAt',
+    })
+    // v5: user-defined topics and their many-to-many links to captures.
+    this.version(5).stores({
+      topics: 'id, name, updatedAt',
+      captureTopics: 'id, topicId, captureId, [topicId+captureId]',
     })
   }
 }

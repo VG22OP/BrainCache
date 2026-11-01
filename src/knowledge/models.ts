@@ -147,6 +147,26 @@ export interface Capture {
   createdAt: number
 }
 
+// ---------- Topics ----------
+
+/** A user-defined subject that captures can be filed under. */
+export interface Topic {
+  id: ID
+  name: string
+  description?: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** Many-to-many link between a topic and a capture. */
+export interface CaptureTopic {
+  /** `${topicId}:${captureId}`, so assigning the same pair twice is idempotent. */
+  id: string
+  topicId: ID
+  captureId: ID
+  createdAt: number
+}
+
 // ---------- YouTube transcripts and video intelligence ----------
 
 export interface TranscriptSegment {

@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useLibrary } from '../../knowledge/library'
+import { useTopicView } from '../../knowledge/topicView'
 import { useWorkspace } from '../../stores/workspace'
 import { syncService } from '../../sync/syncService'
 import KnowledgeTreeNode from './KnowledgeTreeNode.vue'
 import KnowledgeIcon from './KnowledgeIcon.vue'
 
-const emit = defineEmits<{ openPage: [id: string]; openCanvas: []; openSettings: [] }>()
+const emit = defineEmits<{
+  openPage: [id: string]
+  openTopic: [id: string]
+  openCanvas: []
+  openSettings: []
+}>()
 
 const lib = useLibrary()
 const ws = useWorkspace()
+const { openTopicId } = useTopicView()
 
 function readCollapsed() {
   try {
@@ -28,6 +35,36 @@ watch(collapsed, (v) => {
 const query = ref('')
 const searchEl = ref<HTMLInputElement | null>(null)
 const results = computed(() => lib.search(query.value))
+
+// ---------- Topics ----------
+const topicList = computed(() =>
+  [...ws.topics.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+)
+const creatingTopic = ref(false)
+const newTopicName = ref('')
+const newTopicEl = ref<HTMLInputElement | null>(null)
+
+async function beginCreateTopic() {
+  creatingTopic.value = true
+  await nextTick()
+  newTopicEl.value?.focus()
+}
+
+function commitTopic() {
+  const t = ws.createTopic(newTopicName.value)
+  newTopicName.value = ''
+  creatingTopic.value = false
+  if (t) emit('openTopic', t.id)
+}
+
+function cancelTopic() {
+  creatingTopic.value = false
+  newTopicName.value = ''
+}
+
+function topicCount(id: string) {
+  return ws.capturesForTopic(id).length
+}
 
 async function focusSearch() {
   collapsed.value = false
@@ -69,6 +106,9 @@ const state = computed(() => {
         <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5l3 3" /></svg>
       </button>
       <button class="rail" title="Library" @click="collapsed = false"><KnowledgeIcon kind="library" /></button>
+      <button class="rail" title="Topics" @click="collapsed = false">
+        <svg viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" /></svg>
+      </button>
       <button class="rail" :class="{ on: !lib.openPageId }" title="Canvas" @click="emit('openCanvas')">
         <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="6" rx="1" /><rect x="9" y="2" width="5" height="4" rx="1" /><rect x="9" y="8" width="5" height="6" rx="1" /><rect x="2" y="10" width="5" height="4" rx="1" /></svg>
       </button>
@@ -155,6 +195,36 @@ const state = computed(() => {
                 @open="emit('openPage', $event)"
               />
             </ul>
+          </section>
+
+          <section>
+            <h3>
+              Topics
+              <button class="icon-btn small" title="New topic" @click="beginCreateTopic">
+                <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
+              </button>
+            </h3>
+            <form v-if="creatingTopic" class="topic-new" @submit.prevent="commitTopic">
+              <input
+                ref="newTopicEl"
+                v-model="newTopicName"
+                type="text"
+                placeholder="Topic name"
+                aria-label="New topic name"
+                @keydown.esc="cancelTopic"
+              />
+              <button type="submit" :disabled="!newTopicName.trim()">Add</button>
+            </form>
+            <ul v-if="topicList.length">
+              <li v-for="t in topicList" :key="t.id">
+                <div class="row" :class="{ active: openTopicId === t.id }" @click="emit('openTopic', t.id)">
+                  <svg class="glyph" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" /></svg>
+                  <span class="label">{{ t.name }}</span>
+                  <span class="count">{{ topicCount(t.id) }}</span>
+                </div>
+              </li>
+            </ul>
+            <p v-else-if="!creatingTopic" class="muted pad">No topics yet. Group captures by subject.</p>
           </section>
 
           <section v-if="lib.recentPages.length">
@@ -414,6 +484,51 @@ ul {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.count {
+  flex: none;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+}
+.topic-new {
+  display: flex;
+  gap: 6px;
+  padding: 2px 6px 6px;
+}
+.topic-new input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.topic-new button {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.topic-new button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .glyph {
   flex: none;

@@ -13,13 +13,16 @@ import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
 import { findYouTubeObject, isEditableTarget, placeAt, youtubeUrlFromText } from './sources/youtube/paste'
 import KnowledgeSidebar from './ui/knowledge/KnowledgeSidebar.vue'
 import PageReader from './ui/knowledge/PageReader.vue'
+import TopicPage from './ui/knowledge/TopicPage.vue'
 import { useLibrary } from './knowledge/library'
+import { useTopicView } from './knowledge/topicView'
 import type { CanvasObject, Capture, ID } from './knowledge/models'
 
 const ws = useWorkspace()
 const view = useCanvasView()
 const notes = useNotesMode()
 const lib = useLibrary()
+const { openTopicId, openTopic, closeTopic } = useTopicView()
 const ready = ref(false)
 const showNotion = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -53,11 +56,20 @@ let inAppDepth = 0
 const pageHints = new Map<ID, { title?: string }>()
 
 function syncRoute() {
-  const m = location.hash.match(/^#\/page\/(.+)$/)
-  if (m) {
-    const id = decodeURIComponent(m[1])
+  const page = location.hash.match(/^#\/page\/(.+)$/)
+  const topic = location.hash.match(/^#\/topic\/(.+)$/)
+  if (page) {
+    const id = decodeURIComponent(page[1])
+    if (openTopicId.value) closeTopic()
     if (id !== lib.openPageId) void lib.openPage(id, pageHints.get(id))
-  } else if (lib.openPageId) lib.closePage()
+  } else if (topic) {
+    const id = decodeURIComponent(topic[1])
+    if (lib.openPageId) lib.closePage()
+    if (id !== openTopicId.value) openTopic(id)
+  } else {
+    if (lib.openPageId) lib.closePage()
+    if (openTopicId.value) closeTopic()
+  }
 }
 
 function openPage(id: ID, title?: string) {
@@ -65,6 +77,12 @@ function openPage(id: ID, title?: string) {
   showNotion.value = false
   inAppDepth++
   location.hash = `#/page/${encodeURIComponent(id)}`
+}
+
+function openTopicPage(id: ID) {
+  showNotion.value = false
+  inAppDepth++
+  location.hash = `#/topic/${encodeURIComponent(id)}`
 }
 
 // The reader can also close on its own (library switched); drop the stale URL.
@@ -77,9 +95,15 @@ watch(
     }
   },
 )
+watch(openTopicId, (id) => {
+  if (!id && location.hash.startsWith('#/topic/')) {
+    inAppDepth = 0
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+})
 
 function openCanvas() {
-  if (!lib.openPageId) return
+  if (!lib.openPageId && !openTopicId.value) return
   inAppDepth = 0
   location.hash = ''
 }
@@ -100,29 +124,41 @@ function focusObject(objectId: ID) {
   view.fitBounds({ x: o.x, y: o.y, w: o.w, h: o.h })
 }
 
+/** Find or recreate the canvas window for a stored source. */
+function ensureSourceObject(sourceId: ID): CanvasObject | undefined {
+  const existing = [...ws.objects.values()].find(
+    (o) => (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === sourceId,
+  )
+  if (existing) return existing
+  const source = ws.sources.get(sourceId)
+  if (!source) return undefined
+  const size = getObjectType(source.type).defaultSize
+  const center = view.viewportCenterWorld()
+  const at = { x: center.x - size.w / 2, y: center.y - size.h / 2 }
+  return source.type === 'pdf' ? ws.addPdfObject(sourceId, at) ?? undefined : ws.addYouTubeObject(sourceId, at) ?? undefined
+}
+
 /** From a capture in the reader to its exact place in the source. */
 function jumpToCapture(c: Capture) {
-  let obj = [...ws.objects.values()].find(
-    (o) => (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === c.sourceId,
-  )
+  const obj = ensureSourceObject(c.sourceId)
   if (!obj) {
-    const source = ws.sources.get(c.sourceId)
-    if (!source) {
-      ws.error = `“${c.sourceName}” isn’t available in this workspace.`
-      return
-    }
-    // The source is already stored locally; give it a canvas window again.
-    const size = getObjectType(source.type).defaultSize
-    const center = view.viewportCenterWorld()
-    const at = { x: center.x - size.w / 2, y: center.y - size.h / 2 }
-    obj = source.type === 'pdf' ? ws.addPdfObject(source.id, at) ?? undefined : ws.addYouTubeObject(source.id, at) ?? undefined
-    if (!obj) {
-      ws.error = `Could not open “${c.sourceName}”.`
-      return
-    }
+    ws.error = ws.sources.has(c.sourceId)
+      ? `Could not open “${c.sourceName}”.`
+      : `“${c.sourceName}” isn’t available in this workspace.`
+    return
   }
   focusObject(obj.id)
   notes.revealCapture(c.sourceId, c.locator)
+}
+
+/** From a topic's source list to its canvas window. */
+function openSource(sourceId: ID) {
+  const obj = ensureSourceObject(sourceId)
+  if (!obj) {
+    ws.error = 'That source isn’t available in this workspace.'
+    return
+  }
+  focusObject(obj.id)
 }
 
 /** Bring an object forward, panning only when it is outside the viewport. */
@@ -142,7 +178,7 @@ function ensureVisible(o: CanvasObject) {
  * behaviour; only the canvas turns a URL into a window.
  */
 function onPaste(e: ClipboardEvent) {
-  if (lib.openPageId) return
+  if (lib.openPageId || openTopicId.value) return
   if (isEditableTarget(e.target)) return
   if (document.querySelector('.frame.is-maximized, .frame.is-maximized-in-world')) return
   const text = e.clipboardData?.getData('text/plain') ?? ''
@@ -166,11 +202,11 @@ function onPaste(e: ClipboardEvent) {
 function onKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   if (t.closest('input, textarea, [contenteditable]')) return
-  if (e.key === 'Escape' && lib.openPageId && !showNotion.value) {
+  if (e.key === 'Escape' && (lib.openPageId || openTopicId.value) && !showNotion.value) {
     back()
     return
   }
-  if (lib.openPageId) return // canvas shortcuts don't apply while reading
+  if (lib.openPageId || openTopicId.value) return // canvas shortcuts don't apply while reading
   if (e.key === 'Escape') {
     if (notes.anchor) notes.clearAnchor()
     else if (notes.enabled) notes.setEnabled(false)
@@ -248,9 +284,10 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
 </script>
 
 <template>
-  <div class="app" :class="{ 'notes-on': notes.enabled && !lib.openPageId }">
+  <div class="app" :class="{ 'notes-on': notes.enabled && !lib.openPageId && !openTopicId }">
     <KnowledgeSidebar
       @open-page="openPage"
+      @open-topic="openTopicPage"
       @open-canvas="openCanvas"
       @open-settings="showNotion = !showNotion"
     />
@@ -265,7 +302,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     </CanvasView>
 
     <Toolbar
-      v-show="!lib.openPageId"
+      v-show="!lib.openPageId && !openTopicId"
       @add-pdf="fileInput?.click()"
       @add-note="addNote"
       @organize="runOrganize"
@@ -279,9 +316,15 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
       @open-on-canvas="focusObject"
       @jump="jumpToCapture"
     />
+    <TopicPage
+      v-if="openTopicId"
+      @back="back"
+      @jump="jumpToCapture"
+      @open-source="openSource"
+    />
     <NotionPanel v-if="showNotion" @close="showNotion = false" />
 
-    <div v-if="notes.enabled && !lib.openPageId" class="hint" role="status">
+    <div v-if="notes.enabled && !lib.openPageId && !openTopicId" class="hint" role="status">
       <template v-if="notes.capturing">Capturing…</template>
       <template v-else-if="notes.anchor">Start set. <b>Shift-click</b> where the passage ends · Esc to cancel</template>
       <template v-else>Notes Mode: <b>click</b> where a passage starts, then <b>Shift-click</b> where it ends</template>
