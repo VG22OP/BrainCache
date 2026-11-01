@@ -37,6 +37,7 @@ function zoomBy(f: number) {
       <button title="Add a PDF from your computer" @click="emit('addPdf')">+ PDF</button>
       <button title="Add an empty note" @click="emit('addNote')">+ Note</button>
     </div>
+    <span class="divider" aria-hidden="true" />
     <button
       class="notes-mode"
       :class="{ on: notes.enabled }"
@@ -68,18 +69,18 @@ function zoomBy(f: number) {
   right: 12px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-large);
   box-shadow: var(--shadow-md);
   z-index: 30;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .brand {
-  padding: 0 8px 0 6px;
+  padding: 0 var(--space-2) 0 6px;
   font-weight: 650;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -88,17 +89,23 @@ function zoomBy(f: number) {
   display: flex;
   gap: 2px;
 }
+.divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+}
 .spacer {
   flex: 1;
 }
 button {
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-small);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -141,7 +148,7 @@ button:hover {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--text-2);
   white-space: nowrap;
   cursor: pointer;

@@ -22,6 +22,7 @@ import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
 import { formatTime, youtubeWatchUrl } from './url'
 import YouTubeTranscriptPanel from './YouTubeTranscriptPanel.vue'
 import YouTubeSummaryPanel from './YouTubeSummaryPanel.vue'
+import YouTubeImportDialog from './YouTubeImportDialog.vue'
 
 const props = defineProps<{ object: YouTubeObject; suspended: boolean; fullscreen?: boolean }>()
 
@@ -187,6 +188,15 @@ const activeSegmentIds = computed(() => {
   return new Set(segs.slice(start, end + 1).map((s) => s.id))
 })
 
+const transcriptStatus = computed(() => {
+  if (transcriptLoading.value) return { cls: 'loading', label: 'Loading transcript' }
+  if (transcript.value?.status === 'ok') {
+    return { cls: 'ok', label: `${transcript.value.segments.length} transcript segments` }
+  }
+  if (transcriptError.value) return { cls: 'error', label: 'Transcript unavailable' }
+  return { cls: 'idle', label: 'Transcript not loaded' }
+})
+
 async function loadTranscriptData(refresh = false) {
   if (!videoId.value) return
   transcriptLoading.value = true
@@ -226,21 +236,19 @@ async function onLanguage(code: string) {
 
 // ---------- Import ----------
 const importOpen = ref(false)
-const importText = ref('')
 const importError = ref<string | null>(null)
 const importing = ref(false)
 
 function openImport() {
   importOpen.value = true
-  importText.value = ''
   importError.value = null
 }
 
-async function doImport() {
+async function onImport(text: string) {
   importing.value = true
   importError.value = null
   try {
-    const t = await saveManualTranscript(videoId.value, importText.value, language.value)
+    const t = await saveManualTranscript(videoId.value, text, language.value)
     transcript.value = t
     transcriptError.value = null
     importOpen.value = false
@@ -483,7 +491,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="yt" :class="{ 'yt--full': fullscreen, 'yt--notes': notes.enabled }">
+  <div class="yt" :class="{ 'yt--full': fullscreen, 'yt--notes': notes.enabled, 'yt--transcript': !fullscreen && transcriptOpen }">
     <div class="yt__main">
       <div class="yt__player">
         <div :key="playerKey" ref="playerHost" class="yt__player-host" />
@@ -491,10 +499,18 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="yt__bar">
-        <div class="yt__titles">
+        <span
+          class="yt__status"
+          :class="`yt__status--${transcriptStatus.cls}`"
+          :title="transcriptStatus.label"
+          :aria-label="transcriptStatus.label"
+          role="img"
+        />
+        <div v-if="!fullscreen" class="yt__titles">
           <strong :title="title">{{ title }}</strong>
           <span v-if="channel">{{ channel }}</span>
         </div>
+        <div v-else class="yt__spacer" />
         <span class="yt__clock">{{ formatTime(currentTime) }} / {{ formatTime(duration || sourceDuration) }}</span>
         <a
           class="yt__open"
@@ -502,91 +518,139 @@ onBeforeUnmount(() => {
           target="_blank"
           rel="noreferrer"
           title="Open on YouTube"
-        >↗</a>
-        <button v-if="!fullscreen" class="yt__btn" :class="{ on: transcriptOpen }" @click="toggleTranscript">
+          aria-label="Open on YouTube"
+        >
+          <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+            <path d="M4 2h6v6M10 2 2 10" />
+          </svg>
+        </a>
+        <button
+          v-if="!fullscreen"
+          class="yt__btn"
+          :class="{ on: transcriptOpen }"
+          :aria-pressed="transcriptOpen"
+          @click="toggleTranscript"
+        >
           Transcript
+          <svg class="yt__chevron" :class="{ open: transcriptOpen }" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+            <path d="m3 4.5 3 3 3-3" />
+          </svg>
         </button>
-        <button v-if="fullscreen" class="yt__btn" @click="openSummary">Summarize</button>
-        <button class="yt__btn" :class="{ on: notes.enabled }" @click="notes.setEnabled(!notes.enabled)">
+        <button v-if="fullscreen" class="yt__btn yt__btn--primary" @click="openSummary">
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <path d="M6 1.5 7.2 4.8 10.5 6 7.2 7.2 6 10.5 4.8 7.2 1.5 6 4.8 4.8Z" />
+          </svg>
+          Summarize
+        </button>
+        <button
+          class="yt__btn"
+          :class="{ on: notes.enabled }"
+          :aria-pressed="notes.enabled"
+          @click="notes.setEnabled(!notes.enabled)"
+        >
           Notes Mode
         </button>
       </div>
     </div>
 
     <aside v-if="fullscreen" class="yt__right">
-      <div class="yt__tabs">
-        <button :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">Transcript</button>
-        <button :class="{ on: tab === 'keypoints' }" @click="tab = 'keypoints'">Key Points</button>
+      <div class="yt__tabs" role="tablist" aria-label="Video research">
+        <span class="yt__tab-pill" :class="{ right: tab === 'keypoints' }" aria-hidden="true" />
+        <button
+          id="yt-tab-transcript"
+          role="tab"
+          aria-controls="yt-panel-transcript"
+          :aria-selected="tab === 'transcript'"
+          :class="{ on: tab === 'transcript' }"
+          @click="tab = 'transcript'"
+        >
+          Transcript
+        </button>
+        <button
+          id="yt-tab-keypoints"
+          role="tab"
+          aria-controls="yt-panel-keypoints"
+          :aria-selected="tab === 'keypoints'"
+          :class="{ on: tab === 'keypoints' }"
+          @click="tab = 'keypoints'"
+        >
+          Key Points
+        </button>
       </div>
-      <YouTubeTranscriptPanel
-        v-if="tab === 'transcript'"
-        :transcript="transcript"
-        :loading="transcriptLoading"
-        :error="transcriptError"
-        :view-mode="viewMode"
-        :clean-paragraphs="cleanParagraphs"
-        :captured-segment-ids="capturedSegmentIds"
-        :active-segment-ids="activeSegmentIds"
-        :capture-by-segment="captureBySegment"
-        :notes-enabled="notes.enabled"
-        @update:view-mode="viewMode = $event"
-        @language="onLanguage"
-        @retry="loadTranscriptData(true)"
-        @import="openImport"
-        @seek="seek"
-        @point="onPoint"
-        @delete-capture="ws.deleteCapture($event)"
-      />
-      <YouTubeSummaryPanel
-        v-else
-        :summary="summary"
-        :loading="summaryLoading"
-        :error="summaryError"
-        :stale="summaryStale"
-        :has-transcript="transcript?.status === 'ok'"
-        @generate="runSummary"
-        @seek="seek"
-        @save-key-point="saveKeyPoint"
-        @save-outline="saveOutline"
-        @clear="clearSummary"
-      />
+      <Transition name="yt-tab" mode="out-in">
+        <YouTubeTranscriptPanel
+          v-if="tab === 'transcript'"
+          id="yt-panel-transcript"
+          key="transcript"
+          role="tabpanel"
+          aria-label="Transcript"
+          :transcript="transcript"
+          :loading="transcriptLoading"
+          :error="transcriptError"
+          :view-mode="viewMode"
+          :clean-paragraphs="cleanParagraphs"
+          :captured-segment-ids="capturedSegmentIds"
+          :active-segment-ids="activeSegmentIds"
+          :capture-by-segment="captureBySegment"
+          :notes-enabled="notes.enabled"
+          @update:view-mode="viewMode = $event"
+          @language="onLanguage"
+          @retry="loadTranscriptData(true)"
+          @import="openImport"
+          @seek="seek"
+          @point="onPoint"
+          @delete-capture="ws.deleteCapture($event)"
+        />
+        <YouTubeSummaryPanel
+          v-else
+          id="yt-panel-keypoints"
+          key="keypoints"
+          role="tabpanel"
+          aria-label="Key points"
+          :summary="summary"
+          :loading="summaryLoading"
+          :error="summaryError"
+          :stale="summaryStale"
+          :has-transcript="transcript?.status === 'ok'"
+          @generate="runSummary"
+          @seek="seek"
+          @save-key-point="saveKeyPoint"
+          @save-outline="saveOutline"
+          @clear="clearSummary"
+        />
+      </Transition>
     </aside>
 
-    <div v-else-if="transcriptOpen" class="yt__panel">
-      <YouTubeTranscriptPanel
-        :transcript="transcript"
-        :loading="transcriptLoading"
-        :error="transcriptError"
-        :view-mode="viewMode"
-        :clean-paragraphs="cleanParagraphs"
-        :captured-segment-ids="capturedSegmentIds"
-        :active-segment-ids="activeSegmentIds"
-        :capture-by-segment="captureBySegment"
-        :notes-enabled="notes.enabled"
-        @update:view-mode="viewMode = $event"
-        @language="onLanguage"
-        @retry="loadTranscriptData(true)"
-        @import="openImport"
-        @seek="seek"
-        @point="onPoint"
-        @delete-capture="ws.deleteCapture($event)"
-      />
-    </div>
-
-    <div v-if="importOpen" class="yt__import" @pointerdown.stop>
-      <div class="yt__import-card">
-        <strong>Import transcript</strong>
-        <p>Paste a VTT/SRT transcript, or lines like “0:00 text”.</p>
-        <textarea v-model="importText" data-scrollable placeholder="0:00 Welcome to the video…" />
-        <p v-if="importError" class="yt__import-error">{{ importError }}</p>
-        <div class="yt__import-actions">
-          <button @click="importOpen = false">Cancel</button>
-          <button class="primary" :disabled="importing" @click="doImport">
-            {{ importing ? 'Importing…' : 'Import' }}
-          </button>
-        </div>
+    <Transition name="yt-panel">
+      <div v-if="!fullscreen && transcriptOpen" class="yt__panel">
+        <YouTubeTranscriptPanel
+          :transcript="transcript"
+          :loading="transcriptLoading"
+          :error="transcriptError"
+          :view-mode="viewMode"
+          :clean-paragraphs="cleanParagraphs"
+          :captured-segment-ids="capturedSegmentIds"
+          :active-segment-ids="activeSegmentIds"
+          :capture-by-segment="captureBySegment"
+          :notes-enabled="notes.enabled"
+          @update:view-mode="viewMode = $event"
+          @language="onLanguage"
+          @retry="loadTranscriptData(true)"
+          @import="openImport"
+          @seek="seek"
+          @point="onPoint"
+          @delete-capture="ws.deleteCapture($event)"
+        />
       </div>
-    </div>
+    </Transition>
+
+    <YouTubeImportDialog
+      v-if="importOpen"
+      :error="importError"
+      :importing="importing"
+      @close="importOpen = false"
+      @import="onImport"
+    />
   </div>
 </template>
 
@@ -635,11 +699,33 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: var(--text-caption);
+}
+.yt__status {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.yt__status--ok {
+  background: var(--ok);
+}
+.yt__status--loading {
+  background: var(--warn);
+  animation: yt-pulse 1.2s ease-in-out infinite alternate;
+}
+.yt__status--error {
+  background: var(--danger);
+}
+@keyframes yt-pulse {
+  to {
+    opacity: 0.35;
+  }
 }
 .yt__titles {
   flex: 1;
@@ -648,6 +734,9 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 1px;
 }
+.yt__spacer {
+  flex: 1;
+}
 .yt__titles strong,
 .yt__titles span {
   overflow: hidden;
@@ -655,36 +744,63 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 .yt__titles strong {
-  font-size: 13px;
+  font-size: var(--text-small);
+  font-weight: 600;
 }
 .yt__titles span {
   color: var(--text-3);
+  font-size: var(--text-caption);
 }
 .yt__clock {
   flex: none;
   color: var(--text-3);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .yt__open {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-medium);
   color: var(--text-3);
   text-decoration: none;
-  font-size: 13px;
+}
+.yt__open:active {
+  transform: scale(0.96);
+}
+.yt__open svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
 }
 .yt__open:hover {
+  background: var(--hover);
   color: var(--text);
 }
 .yt__btn {
   flex: none;
-  height: 24px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
+}
+.yt__btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .yt__btn:hover {
   background: var(--hover);
@@ -695,11 +811,35 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   color: var(--accent);
 }
+.yt__btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.yt__btn--primary:hover {
+  background: var(--accent-strong);
+  color: var(--accent-text);
+}
+.yt__chevron {
+  transition: transform var(--duration-base) var(--ease-out);
+}
+.yt__chevron.open {
+  transform: rotate(180deg);
+}
 .yt__panel {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+/* Normal window with the transcript open: keep the video at 16:9 and give the
+   remaining height to the transcript instead of splitting the window in half. */
+.yt--transcript .yt__main {
+  flex: none;
+}
+.yt--transcript .yt__player {
+  flex: none;
+  aspect-ratio: 16 / 9;
 }
 .yt__right {
   flex: 1;
@@ -710,25 +850,41 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
 }
 .yt__tabs {
+  position: relative;
   flex: none;
   display: flex;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   border-bottom: 1px solid var(--border);
 }
+.yt__tab-pill {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: var(--space-2);
+  width: calc((100% - 18px) / 2);
+  border-radius: var(--radius-medium);
+  background: var(--accent-soft);
+  transition: transform var(--duration-base) var(--ease-out);
+}
+.yt__tab-pill.right {
+  transform: translateX(calc(100% + 2px));
+}
 .yt__tabs button {
+  position: relative;
+  z-index: 1;
+  flex: 1;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .yt__tabs button.on {
-  background: var(--accent-soft);
   color: var(--accent);
 }
 .yt--full {
@@ -748,68 +904,27 @@ onBeforeUnmount(() => {
 .yt.is-notes-mode .yt__right {
   cursor: text;
 }
-.yt__import {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(0 0 0 / 0.45);
+.yt-panel-enter-active,
+.yt-panel-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
 }
-.yt__import-card {
-  width: min(520px, 100%);
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-lg);
-  font-size: 12.5px;
+.yt-panel-enter-from,
+.yt-panel-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
 }
-.yt__import-card p {
-  margin: 0;
-  color: var(--text-2);
+.yt-tab-enter-active,
+.yt-tab-leave-active {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
-.yt__import-card textarea {
-  min-height: 160px;
-  max-height: 40vh;
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.yt__import-error {
-  color: var(--danger) !important;
-}
-.yt__import-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.yt__import-actions button {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.yt__import-actions button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
+.yt-tab-enter-from,
+.yt-tab-leave-to {
+  opacity: 0;
+  transform: translateY(3px);
 }
 @media (max-width: 900px) {
   .yt--full {

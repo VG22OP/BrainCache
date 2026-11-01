@@ -3,6 +3,7 @@
   --canvas-dot: #bcc4d1;
   --surface: #ffffff;
   --surface-2: #fafaf9;
+  --surface-3: #f4f4f1;
   --note-bg: #fffdf5;
   --pdf-bg: #ecece9;
   --border: #e4e4e0;
@@ -12,18 +13,57 @@
   --text-2: #5c5c57;
   --text-3: #8f8f88;
   --accent: #5b5bd6;
+  --accent-strong: #4a4ac4;
   --accent-soft: #ececfb;
   --accent-text: #ffffff;
   --ok: #2f9e5b;
+  --ok-soft: rgb(47 158 91 / 0.12);
   --warn: #c98a12;
+  --warn-soft: rgb(201 138 18 / 0.12);
   --danger: #d0453a;
+  --danger-soft: rgb(208 69 58 / 0.12);
   --capture-hl: rgb(255 214 64 / 0.38);
   --capture-flash: rgb(91 91 214 / 0.42);
   --suspended-bg: #2a2a2e;
   --suspended-fg: #a7a7b0;
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
-  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 16px rgb(0 0 0 / 0.06);
-  --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.14);
+
+  /* Spacing: 8-point grid. Components own inner padding; layouts own gaps. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Radii: one scale, concentric when nested. */
+  --radius-micro: 4px;
+  --radius-medium: 8px;
+  --radius-large: 12px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* Type scale. */
+  --text-caption: 11px;
+  --text-small: 13px;
+  --text-body: 15px;
+  --text-h4: 17px;
+  --text-h3: 20px;
+
+  /* Motion: no linear easing on state changes. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+
+  /* Layered shadows: tight edge + soft ambient, one light source. */
+  --shadow-sm: 0 1px 1px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.07);
+  --shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.16);
+  --shadow-pop: 0 4px 8px rgb(0 0 0 / 0.08), 0 24px 64px rgb(0 0 0 / 0.22);
   /* Holographic scan-in (ObjectFrame) */
   --holo: rgb(0 170 255);
   --holo-beam: rgb(200 245 255);
@@ -41,6 +81,7 @@
     --canvas-dot: #343c4a;
     --surface: #222225;
     --surface-2: #26262a;
+    --surface-3: #2c2c31;
     --note-bg: #26251f;
     --pdf-bg: #1d1d20;
     --border: #34343a;
@@ -50,8 +91,12 @@
     --text-2: #aeaea8;
     --text-3: #7c7c76;
     --accent: #8b8bf0;
+    --accent-strong: #a0a0ff;
     --accent-soft: #2d2d4a;
     --accent-text: #111;
+    --ok-soft: rgb(47 158 91 / 0.18);
+    --warn-soft: rgb(201 138 18 / 0.18);
+    --danger-soft: rgb(208 69 58 / 0.18);
     --suspended-bg: #111113;
     --suspended-fg: #6e6e76;
     color-scheme: dark;
@@ -71,12 +116,43 @@ body,
 body {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 14px;
+  line-height: 1.5;
   color: var(--text);
   background: var(--canvas-bg);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 button {
   font: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+::selection {
+  background: rgb(91 91 214 / 0.22);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ---- PDF.js text layer (spans are created by PDF.js, so this can't be scoped) ---- */

@@ -82,20 +82,38 @@ function onLanguage(e: Event) {
   const code = (e.target as HTMLSelectElement).value
   if (code) emit('language', code)
 }
+
+function delay(i: number) {
+  return `${Math.min(i, 12) * 18}ms`
+}
 </script>
 
 <template>
   <div class="tp" @pointerdown="onPointerDown" @pointerleave="hoveredCaptureId = null">
     <div class="tp__toolbar" @pointerdown.stop>
-      <div class="tp__modes" role="group" aria-label="Transcript view">
-        <button :class="{ on: viewMode === 'clean' }" @click="emit('update:viewMode', 'clean')">Clean</button>
-        <button :class="{ on: viewMode === 'raw' }" @click="emit('update:viewMode', 'raw')">Raw</button>
+      <div class="tp__modes" :data-mode="viewMode" role="group" aria-label="Transcript view">
+        <span class="tp__mode-pill" aria-hidden="true" />
+        <button
+          :class="{ on: viewMode === 'clean' }"
+          :aria-pressed="viewMode === 'clean'"
+          @click="emit('update:viewMode', 'clean')"
+        >
+          Clean
+        </button>
+        <button
+          :class="{ on: viewMode === 'raw' }"
+          :aria-pressed="viewMode === 'raw'"
+          @click="emit('update:viewMode', 'raw')"
+        >
+          Raw
+        </button>
       </div>
       <select
         v-if="tracks.length > 1"
         class="tp__lang"
         :value="transcript?.language"
         title="Transcript language"
+        aria-label="Transcript language"
         @change="onLanguage"
       >
         <option v-for="t in tracks" :key="`${t.languageCode}-${t.kind}`" :value="t.languageCode">
@@ -107,9 +125,15 @@ function onLanguage(e: Event) {
       </button>
     </div>
 
-    <div v-if="loading" class="tp__state">Loading transcript…</div>
+    <div v-if="loading" class="tp__skeleton" role="status" aria-label="Loading transcript">
+      <div v-for="n in 6" :key="n" class="tp__skeleton-row">
+        <span class="tp__skeleton-time" />
+        <span class="tp__skeleton-text" :style="{ width: `${58 + (n % 3) * 13}%` }" />
+      </div>
+    </div>
 
-    <div v-else-if="!hasTranscript" class="tp__state tp__state--error">
+    <div v-else-if="!hasTranscript" class="tp__state tp__state--error" role="alert">
+      <span class="tp__state-icon" aria-hidden="true">!</span>
       <strong>Transcript unavailable</strong>
       <p>{{ error ?? 'BrainCache could not retrieve captions for this video.' }}</p>
       <div class="tp__actions">
@@ -122,7 +146,7 @@ function onLanguage(e: Event) {
       </p>
     </div>
 
-    <div v-else-if="viewMode === 'clean'" class="tp__list" data-scrollable>
+    <div v-else-if="viewMode === 'clean'" class="tp__list" data-scrollable role="list">
       <div
         v-for="(p, i) in cleanParagraphs"
         :key="p.id"
@@ -130,10 +154,20 @@ function onLanguage(e: Event) {
         :class="{ captured: paragraphCaptured(p), active: paragraphActive(p) }"
         :data-clean-index="i"
         :data-segment-ids="p.segmentIds.join(',')"
+        :style="{ animationDelay: delay(i) }"
+        role="listitem"
         @click="emit('seek', p.startTime)"
         @pointermove="onHover(p.segmentIds)"
       >
-        <span class="tp__time">{{ formatTime(p.startTime) }}</span>
+        <button
+          type="button"
+          class="tp__time"
+          :title="`Seek to ${formatTime(p.startTime)}`"
+          :aria-label="`Seek to ${formatTime(p.startTime)}`"
+          @click.stop="emit('seek', p.startTime)"
+        >
+          {{ formatTime(p.startTime) }}
+        </button>
         <span class="tp__text">{{ p.text }}</span>
         <button
           v-if="notesEnabled && hoveredCaptureId && hoveredFirstSegmentId && p.segmentIds.includes(hoveredFirstSegmentId)"
@@ -149,7 +183,7 @@ function onLanguage(e: Event) {
       </div>
     </div>
 
-    <div v-else class="tp__list" data-scrollable>
+    <div v-else class="tp__list" data-scrollable role="list">
       <div
         v-for="(s, i) in segments"
         :key="s.id"
@@ -157,10 +191,20 @@ function onLanguage(e: Event) {
         :class="{ captured: segmentCaptured(s), active: segmentActive(s) }"
         :data-segment-index="i"
         :data-segment-ids="s.id"
+        :style="{ animationDelay: delay(i) }"
+        role="listitem"
         @click="emit('seek', s.start)"
         @pointermove="onHover([s.id])"
       >
-        <span class="tp__time">{{ formatTime(s.start) }}</span>
+        <button
+          type="button"
+          class="tp__time"
+          :title="`Seek to ${formatTime(s.start)}`"
+          :aria-label="`Seek to ${formatTime(s.start)}`"
+          @click.stop="emit('seek', s.start)"
+        >
+          {{ formatTime(s.start) }}
+        </button>
         <span class="tp__text">{{ s.text }}</span>
         <button
           v-if="notesEnabled && hoveredCaptureId && s.id === hoveredFirstSegmentId"
@@ -191,22 +235,41 @@ function onLanguage(e: Event) {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border-bottom: 1px solid var(--border);
 }
 .tp__modes {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-medium);
+  background: var(--surface-2);
+}
+.tp__mode-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--duration-base) var(--ease-out);
+}
+.tp__modes[data-mode='raw'] .tp__mode-pill {
+  transform: translateX(calc(100% + 2px));
 }
 .tp__modes button {
+  position: relative;
+  z-index: 1;
+  flex: 1;
   height: 22px;
   padding: 0 9px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-2);
   font: inherit;
@@ -214,15 +277,14 @@ function onLanguage(e: Event) {
   cursor: pointer;
 }
 .tp__modes button.on {
-  background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text);
 }
 .tp__lang {
   min-width: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 6px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: var(--surface);
   color: var(--text-2);
   font: inherit;
@@ -230,10 +292,10 @@ function onLanguage(e: Event) {
 }
 .tp__import {
   margin-left: auto;
-  height: 26px;
+  height: 28px;
   padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text-2);
   font: inherit;
@@ -244,40 +306,85 @@ function onLanguage(e: Event) {
   background: var(--hover);
   color: var(--text);
 }
+.tp__skeleton {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tp__skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tp__skeleton-time,
+.tp__skeleton-text {
+  height: 11px;
+  border-radius: var(--radius-micro);
+  background: linear-gradient(90deg, var(--border) 25%, var(--border-strong) 50%, var(--border) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+.tp__skeleton-time {
+  flex: none;
+  width: 44px;
+}
+.tp__skeleton-text {
+  flex: none;
+}
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
 .tp__state {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 16px;
+  padding: var(--space-6) var(--space-4);
   color: var(--text-2);
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.55;
   text-align: center;
+}
+.tp__state-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto var(--space-2);
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 650;
 }
 .tp__state strong {
   display: block;
   margin-bottom: 6px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .tp__state p {
   margin: 0 auto;
   max-width: 460px;
 }
-.tp__state--error {
-  color: var(--text-2);
-}
 .tp__actions {
   display: flex;
   justify-content: center;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 .tp__actions button {
-  height: 28px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -288,7 +395,7 @@ function onLanguage(e: Event) {
   background: var(--hover);
 }
 .tp__hint {
-  margin-top: 12px !important;
+  margin-top: var(--space-3) !important;
   color: var(--text-3);
   font-size: 11.5px;
 }
@@ -296,20 +403,22 @@ function onLanguage(e: Event) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 8px 14px;
+  padding: var(--space-2) var(--space-2) var(--space-4);
 }
 .tp__para,
 .tp__seg {
   position: relative;
   display: flex;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 5px;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-medium);
   cursor: pointer;
-  line-height: 1.5;
+  line-height: 1.55;
+  animation: tp-in var(--duration-base) var(--ease-out) both;
 }
 .tp__para {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 .tp__para:hover,
 .tp__seg:hover {
@@ -318,31 +427,49 @@ function onLanguage(e: Event) {
 .tp__para.captured,
 .tp__seg.captured {
   background: var(--capture-hl);
+  border-left-color: var(--accent);
 }
 .tp__para.active,
 .tp__seg.active {
   background: var(--capture-flash);
+  border-left-color: var(--accent);
 }
 .tp__time {
+  position: relative;
   flex: none;
   width: 44px;
-  padding-top: 2px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-micro);
+  background: transparent;
   color: var(--text-3);
-  font-size: 11px;
+  font: inherit;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.tp__time::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+.tp__time:hover {
+  color: var(--accent);
 }
 .tp__text {
   flex: 1;
   min-width: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-small);
+  text-wrap: pretty;
 }
 .tp__delete {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -353,7 +480,25 @@ function onLanguage(e: Event) {
   cursor: pointer;
   box-shadow: var(--shadow-sm);
 }
+.tp__delete::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.tp__delete:focus-visible {
+  box-shadow: var(--focus-ring);
+}
 .tp__delete:hover {
   filter: brightness(1.1);
+}
+@keyframes tp-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 </style>

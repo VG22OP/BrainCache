@@ -297,10 +297,16 @@ function onClose() {
   flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-large);
   box-shadow: var(--shadow-md);
   overflow: hidden;
   contain: layout paint;
+}
+/* The YouTube window grows/shrinks when its transcript opens; the height is a
+   resolved numeric value, so it can be animated. Never during a live resize or
+   the in-place maximize. */
+.frame--youtube:not(.is-live):not(.is-maximized-in-world) {
+  transition: height var(--duration-slow) var(--ease-out);
 }
 .frame.is-live {
   will-change: transform;
@@ -310,9 +316,9 @@ function onClose() {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   height: 34px;
-  padding: 0 6px 0 10px;
+  padding: 0 var(--space-2) 0 var(--space-3);
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   cursor: grab;
@@ -332,34 +338,38 @@ function onClose() {
 .frame__title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-small);
   font-weight: 500;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .frame__btn {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text-3);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
+/* Expand the hit target to 36px without changing the visual size. */
+.frame__btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
 .frame__btn svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.3;
-}
-.frame__btn + .frame__btn {
-  margin-left: -6px;
 }
 .frame__btn:hover {
   background: var(--hover);
@@ -387,14 +397,14 @@ function onClose() {
 }
 .frame__notes {
   flex: none;
-  height: 24px;
+  height: 28px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 550;
   cursor: pointer;
 }

@@ -258,7 +258,8 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     <CanvasView @drop-files="addPdfFiles">
       <div v-if="empty" class="empty">
         <strong>Your canvas is empty</strong>
-        <span>Drop a PDF anywhere, or</span>
+        <span>Drop a PDF anywhere, or paste a YouTube link.</span>
+        <span class="empty__hint">Copy a YouTube URL and press Ctrl+V anywhere on the canvas.</span>
         <button @click="fileInput?.click()">Open a PDF</button>
       </div>
     </CanvasView>
@@ -280,15 +281,15 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     />
     <NotionPanel v-if="showNotion" @close="showNotion = false" />
 
-    <div v-if="notes.enabled && !lib.openPageId" class="hint">
+    <div v-if="notes.enabled && !lib.openPageId" class="hint" role="status">
       <template v-if="notes.capturing">Capturing…</template>
       <template v-else-if="notes.anchor">Start set. <b>Shift-click</b> where the passage ends · Esc to cancel</template>
       <template v-else>Notes Mode: <b>click</b> where a passage starts, then <b>Shift-click</b> where it ends</template>
     </div>
-    <div v-if="importing" class="hint hint--bottom">Opening PDF…</div>
+    <div v-if="importing" class="hint hint--bottom" role="status">Opening PDF…</div>
 
     <div v-if="ws.error" class="toast" role="alert">
-      <span>{{ ws.error }}</span>
+      <span class="toast__text">{{ ws.error }}</span>
       <button @click="ws.error = null">Dismiss</button>
     </div>
 
@@ -327,24 +328,38 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
+  max-width: 420px;
   color: var(--text-2);
   text-align: center;
   pointer-events: none;
 }
 .empty strong {
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--text-h4);
+  font-weight: 500;
+  text-wrap: balance;
+}
+.empty span {
+  font-size: var(--text-small);
+  line-height: 1.55;
+}
+.empty__hint {
+  color: var(--text-3);
+  font-size: var(--text-caption);
 }
 .empty button {
   pointer-events: auto;
-  margin-top: 6px;
+  margin-top: var(--space-2);
   padding: 8px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-medium);
   background: var(--accent);
   color: var(--accent-text);
   cursor: pointer;
+}
+.empty button:hover {
+  background: var(--accent-strong);
 }
 .hint {
   position: absolute;
@@ -352,7 +367,7 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent);
   color: var(--accent-text);
   font-size: 12.5px;
@@ -363,36 +378,69 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   max-width: calc(100vw - 32px);
   overflow: hidden;
   text-overflow: ellipsis;
+  animation: hint-in var(--duration-base) var(--ease-out) both;
 }
 .hint--bottom {
   top: auto;
-  bottom: 16px;
+  bottom: var(--space-4);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
 }
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
 .toast {
   position: absolute;
-  bottom: 16px;
-  right: 16px;
+  bottom: var(--space-4);
+  right: var(--space-4);
   max-width: min(440px, calc(100vw - 32px));
   display: flex;
-  gap: 10px;
+  gap: var(--space-2);
   align-items: center;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 13px;
-  box-shadow: var(--shadow-lg);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--danger);
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-small);
+  box-shadow: var(--shadow-pop);
   z-index: 60;
+  animation: toast-in var(--duration-base) var(--ease-out) both;
+}
+.toast__text {
+  flex: 1;
+  min-width: 0;
 }
 .toast button {
-  border: 0;
-  border-radius: 6px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
   padding: 4px 8px;
-  background: rgb(255 255 255 / 0.2);
-  color: #fff;
+  background: transparent;
+  color: var(--text-2);
   cursor: pointer;
+}
+.toast button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 </style>
