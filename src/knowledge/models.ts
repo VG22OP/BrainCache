@@ -71,6 +71,8 @@ export interface YouTubeSource extends SourceBase {
   channelName?: string
   thumbnailUrl?: string
   duration?: number
+  /** VideosOP Content Type; defaults to Video when synced. */
+  contentType?: 'Video' | 'Podcast' | 'Interview' | 'Talk' | 'Lecture' | 'Tutorial' | 'Other'
   updatedAt: number
 }
 
@@ -125,7 +127,10 @@ export interface YouTubeLocator {
 export type Locator = PdfLocator | YouTubeLocator
 // later: | { kind: 'web'; url: string; selector: string }
 
-export type CaptureKind = 'transcript_excerpt' | 'ai_key_point' | 'ai_summary'
+export type CaptureKind = 'transcript_excerpt' | 'ai_key_point' | 'ai_summary' | 'moment'
+
+/** How the user saved a YouTube capture. */
+export type CaptureMode = 'moment' | 'selection'
 
 export interface Capture {
   id: ID
@@ -135,6 +140,10 @@ export interface Capture {
   originalText?: string
   /** What kind of knowledge this is; absent on older captures = transcript excerpt. */
   captureKind?: CaptureKind
+  /** One-tap moment or a precise selection. */
+  captureMode?: CaptureMode
+  /** A moment saved without a transcript passage. */
+  transcriptUnavailable?: boolean
   sourceId: ID
   sourceType: SourceType
   sourceName: string
@@ -409,14 +418,22 @@ export interface SyncRecord {
 }
 
 /** Cached, non-secret connection metadata. Secrets stay on the local server. */
+export interface NotionDestination {
+  id: string
+  title: string
+  meta: Record<string, unknown>
+  icon?: string
+}
+
 export interface ProviderConnection {
   providerId: string
   accountName: string
-  destination?: {
-    id: string
-    title: string
-    meta: Record<string, unknown> // provider-specific cached schema info
-    icon?: string
+  /** The original destination, kept as the PDF/Books destination. */
+  destination?: NotionDestination
+  /** Per-source-type destinations; `destination` remains the PDF fallback. */
+  destinations?: {
+    pdf?: NotionDestination
+    youtube?: NotionDestination
   }
   /** The destination doubles as the Knowledge Library shown in the sidebar. */
   library?: LibraryState

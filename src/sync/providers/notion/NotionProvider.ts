@@ -5,6 +5,7 @@ import {
   type Destination,
   type ExternalKnowledgeProvider,
   type KnowledgeReader,
+  type MigrationReport,
   type PushResult,
   type RemotePage,
 } from '../../provider'
@@ -69,7 +70,22 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
   },
 
   pushCapture(capture: Capture, source: Source | undefined, conn: ProviderConnection, opts) {
-    if (!conn.destination) throw new ProviderError('No Notion destination selected', false, undefined, 'no_destination')
+    // Route by the actual Source type, never by title or text.
+    const sourceType = source?.type ?? capture.sourceType
+    const destination =
+      sourceType === 'youtube'
+        ? conn.destinations?.youtube
+        : conn.destinations?.pdf ?? conn.destination
+    if (!destination) {
+      throw new ProviderError(
+        sourceType === 'youtube'
+          ? 'No Videos destination selected in Notion settings.'
+          : 'No Books destination selected in Notion settings.',
+        false,
+        undefined,
+        'no_destination',
+      )
+    }
     const page = capture.locator.kind === 'pdf' ? capture.locator.page : undefined
     const video = capture.locator.kind === 'youtube' ? capture.locator : undefined
     const ytSource = source?.type === 'youtube' ? source : undefined
@@ -78,8 +94,8 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
     return api<PushResult>('/captures', {
       method: 'POST',
       body: JSON.stringify({
-        dataSourceId: conn.destination.id,
-        schema: conn.destination.meta,
+        dataSourceId: destination.id,
+        schema: destination.meta,
         checkExisting: opts.isRetry,
         targetPageId: target,
         capture: {
@@ -87,9 +103,11 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
           text: capture.text,
           sourceId: capture.sourceId,
           sourceName: source?.name ?? capture.sourceName,
-          sourceType: capture.sourceType,
+          sourceType,
           page,
           ...(capture.captureKind ? { captureKind: capture.captureKind } : {}),
+          ...(capture.captureMode ? { captureMode: capture.captureMode } : {}),
+          ...(capture.transcriptUnavailable ? { transcriptUnavailable: true } : {}),
           ...(video
             ? {
                 videoTitle: ytSource?.title ?? ytSource?.name,
@@ -97,6 +115,9 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
                 timestamp: video.untimed ? undefined : video.startTime,
                 untimed: video.untimed,
                 videoUrl: video.untimed ? undefined : youtubeWatchUrl(video.videoId, video.startTime),
+                sourceUrl: ytSource?.url,
+                contentType: ytSource?.contentType ?? 'Video',
+                ...(opts.topics?.length ? { topics: opts.topics } : {}),
               }
             : {}),
           createdAt: capture.createdAt,
@@ -107,6 +128,13 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
 
   async deleteCapture(externalId) {
     await api(`/captures/${enc(externalId)}`, { method: 'DELETE' })
+  },
+
+  migrateYouTube(input) {
+    return api<MigrationReport>('/migrate/youtube', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
   },
 
   // ---------- KnowledgeReader ----------

@@ -20,6 +20,8 @@ npm run dev        # web on http://localhost:5173, local API on 127.0.0.1:8787
 | Zoom | Ctrl/⌘ + wheel, trackpad pinch, or the toolbar |
 | Move / resize | Drag a window's header / bottom-right corner |
 | Capture | **N** (or Notes Mode), click passage start, **Shift-click** its end |
+| Store a moment | In a maximized YouTube window, press **Store moment** |
+| Save a selection | Select transcript text, then **Save selection** |
 | Back to source | Click the source chip on a captured note |
 | Organize | **Organize** — groups each source with its notes, no overlaps |
 
@@ -39,6 +41,8 @@ Keys stay on the local server and never reach the browser. Without a key, the Su
 3. In BrainCache: **Connect Notion** → paste the secret → pick the database. Missing `Source`, `Page`, `Captured` and `Capture ID` properties are added.
 
 The secret is stored only by the local server in `server/.data/` (git-ignored). Captures never wait for Notion: they're saved locally first and pushed by a persistent, rate-limited outbox with backoff and duplicate protection.
+
+Captures are routed by source type: PDF captures go to the **PDF / Books** destination (BooksOP), and YouTube captures go to the **Videos / YouTube** destination (VideosOP). Choose both in the Notion panel. The panel can dry-run and migrate YouTube pages that were previously created in BooksOP; migration copies blocks, verifies them, updates local sync references, and only archives the old pages when you ask.
 
 ## Architecture
 

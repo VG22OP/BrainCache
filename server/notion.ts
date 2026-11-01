@@ -6,6 +6,13 @@ export interface NotionSchema {
   titleProp: string
   sourceIdProp: string | null
   capturedProp: string | null
+  /** VideosOP metadata properties, when the destination has them. */
+  videoUrlProp?: string | null
+  channelProp?: string | null
+  contentTypeProp?: string | null
+  topicsProp?: string | null
+  contentTypeOptions?: string[]
+  topicsOptions?: string[]
   [k: string]: unknown
 }
 
@@ -22,10 +29,20 @@ export interface CaptureDTO {
   channelName?: string
   /** Watch URL already carrying the timestamp. */
   videoUrl?: string
+  /** The source's own watch URL, used for the VideosOP Video URL property. */
+  sourceUrl?: string
+  /** VideosOP Content Type. */
+  contentType?: string
+  /** VideosOP Topics, filtered to the database's options. */
+  topics?: string[]
   /** Imported transcript had no timestamps; do not show a time. */
   untimed?: boolean
   /** `ai_key_point` marks generated content so it is never shown as a quote. */
   captureKind?: string
+  /** `moment` or `selection`; moments are labelled in Notion. */
+  captureMode?: string
+  /** A moment saved without a transcript passage. */
+  transcriptUnavailable?: boolean
   createdAt: number
 }
 
@@ -132,12 +149,33 @@ export async function prepareDataSource(client: Client, id: string): Promise<{ t
   const titleProp = Object.entries(p).find(([, v]) => v.type === 'title')?.[0]
   if (!titleProp) throw new SyncError('That database has no title property', 400, false, 'validation_error')
   const match = (k: keyof typeof WANTED) => (p[WANTED[k].name]?.type === WANTED[k].type ? WANTED[k].name : null)
+  const optional = (name: string, type: string) => (p[name]?.type === type ? name : null)
+  const optionsOf = (name: string, type: 'select' | 'multi_select') => {
+    const cfg = (
+      ds.properties as Record<
+        string,
+        {
+          type: string
+          select?: { options: Array<{ name: string }> }
+          multi_select?: { options: Array<{ name: string }> }
+        }
+      >
+    )[name]
+    const options = type === 'select' ? cfg?.select?.options : cfg?.multi_select?.options
+    return (options ?? []).map((o) => o.name)
+  }
   return {
     title: plain((ds as unknown as { title?: Array<{ plain_text: string }> }).title) || 'Untitled database',
     meta: {
       titleProp,
       sourceIdProp: match('sourceIdProp'),
       capturedProp: match('capturedProp'),
+      videoUrlProp: optional('Video URL', 'url'),
+      channelProp: optional('Channel', 'rich_text'),
+      contentTypeProp: optional('Content Type', 'select'),
+      topicsProp: optional('Topics', 'multi_select'),
+      contentTypeOptions: optionsOf('Content Type', 'select'),
+      topicsOptions: optionsOf('Topics', 'multi_select'),
     },
   }
 }
@@ -182,6 +220,23 @@ async function createSourcePage(client: Client, dataSourceId: string, schema: No
     [schema.titleProp]: { title: [{ text: { content: c.sourceName.slice(0, 1900) } }] },
   }
   if (schema.sourceIdProp) properties[schema.sourceIdProp] = { rich_text: [{ text: { content: c.sourceId } }] }
+  if (schema.videoUrlProp && (c.sourceUrl || c.videoUrl)) {
+    properties[schema.videoUrlProp] = { url: c.sourceUrl ?? c.videoUrl }
+  }
+  if (schema.channelProp && c.channelName) {
+    properties[schema.channelProp] = { rich_text: [{ text: { content: c.channelName } }] }
+  }
+  if (schema.contentTypeProp && c.contentType) {
+    const allowed = schema.contentTypeOptions?.length ? schema.contentTypeOptions : null
+    if (!allowed || allowed.includes(c.contentType)) {
+      properties[schema.contentTypeProp] = { select: { name: c.contentType } }
+    }
+  }
+  if (schema.topicsProp && c.topics?.length) {
+    const allowed = schema.topicsOptions?.length ? schema.topicsOptions : null
+    const names = (allowed ? c.topics.filter((t) => allowed.includes(t)) : c.topics).slice(0, 20)
+    if (names.length) properties[schema.topicsProp] = { multi_select: names.map((name) => ({ name })) }
+  }
   const created = (await client.pages.create({
     parent: { type: 'data_source_id', data_source_id: dataSourceId },
     properties: properties as never,
@@ -197,6 +252,18 @@ function captureBullet(c: CaptureDTO) {
     rich.unshift({
       type: 'text',
       text: { content: 'AI key point — ' },
+      annotations: { italic: true, color: 'gray' },
+    })
+  } else if (c.captureKind === 'ai_summary') {
+    rich.unshift({
+      type: 'text',
+      text: { content: 'AI summary — ' },
+      annotations: { italic: true, color: 'gray' },
+    })
+  } else if (c.captureKind === 'moment') {
+    rich.unshift({
+      type: 'text',
+      text: { content: 'Saved moment — ' },
       annotations: { italic: true, color: 'gray' },
     })
   }
@@ -284,4 +351,245 @@ export async function appendCapture(
       .catch((e) => console.warn('Could not update Last captured:', e instanceof Error ? e.message : e))
   }
   return { externalId: blockId, externalUrl: blockLink(page.url, blockId), containerId: page.id }
+}
+
+// ---------- YouTube migration: BooksOP -> VideosOP ----------
+
+export interface MigrationSource {
+  id: string
+  title: string
+  url?: string
+  channelName?: string
+  contentType?: string
+  topics?: string[]
+}
+
+export interface MigrationInput {
+  booksDataSourceId: string
+  videosDataSourceId: string
+  booksSchema: NotionSchema
+  videosSchema: NotionSchema
+  sources: MigrationSource[]
+  dryRun: boolean
+  archiveOld?: boolean
+}
+
+export interface MigrationPageReport {
+  sourceId: string
+  title: string
+  oldPageId: string
+  oldPageUrl?: string
+  newPageId?: string
+  newPageUrl?: string
+  blocks: number
+  copied: number
+  skipped: number
+  status: 'would_migrate' | 'migrated' | 'already_migrated' | 'archived' | 'failed'
+  error?: string
+  blockMap?: Array<{ oldBlockId: string; newBlockId: string }>
+}
+
+export interface MigrationReport {
+  dryRun: boolean
+  pages: MigrationPageReport[]
+  archived: number
+}
+
+async function findPageBySourceId(
+  client: Client,
+  dataSourceId: string,
+  schema: NotionSchema,
+  sourceId: string,
+) {
+  const res = await client.dataSources.query({
+    data_source_id: dataSourceId,
+    filter: schema.sourceIdProp
+      ? { property: schema.sourceIdProp, rich_text: { equals: sourceId } }
+      : { property: schema.titleProp, title: { equals: sourceId } },
+    page_size: 1,
+  })
+  return res.results[0] as
+    | { id: string; url?: string; properties?: Record<string, unknown> }
+    | undefined
+}
+
+async function listAllBlocks(client: Client, pageId: string) {
+  const out: Array<Record<string, unknown>> = []
+  let cursor: string | undefined
+  do {
+    const res = await client.blocks.children.list({
+      block_id: pageId,
+      start_cursor: cursor,
+      page_size: 100,
+    })
+    out.push(...(res.results as Array<Record<string, unknown>>))
+    cursor = res.has_more ? res.next_cursor ?? undefined : undefined
+  } while (cursor)
+  return out
+}
+
+/** Only the appendable parts of a block; read-only ids and timestamps are dropped. */
+function copyableBlock(block: Record<string, unknown>): Record<string, unknown> | null {
+  const type = block.type as string
+  const payload = block[type] as Record<string, unknown> | undefined
+  if (!payload) return null
+  if (type === 'divider') return { object: 'block', type: 'divider', divider: {} }
+  if (
+    type !== 'bulleted_list_item' &&
+    type !== 'paragraph' &&
+    type !== 'quote' &&
+    type !== 'heading_1' &&
+    type !== 'heading_2' &&
+    type !== 'heading_3'
+  ) {
+    return null
+  }
+  const rich = (payload.rich_text as Array<Record<string, unknown>> | undefined) ?? []
+  const appendable = rich
+    .filter((r) => r.type === 'text' && r.text)
+    .map((r) => ({
+      type: 'text',
+      text: r.text,
+      ...(r.annotations ? { annotations: r.annotations } : {}),
+    }))
+  if (!appendable.length) return null
+  return { object: 'block', type, [type]: { rich_text: appendable } }
+}
+
+/**
+ * Copy YouTube source pages from BooksOP into VideosOP. It never deletes
+ * anything; archiving is a separate, verified step. Repeated runs reuse the
+ * VideosOP page instead of creating duplicates.
+ */
+export async function migrateYouTubeEntries(
+  client: Client,
+  input: MigrationInput,
+): Promise<MigrationReport> {
+  const pages: MigrationPageReport[] = []
+  let archived = 0
+
+  for (const source of input.sources) {
+    const oldPage = await findPageBySourceId(
+      client,
+      input.booksDataSourceId,
+      input.booksSchema,
+      source.id,
+    )
+    if (!oldPage) continue
+
+    const oldBlocks = await listAllBlocks(client, oldPage.id)
+    const copyable = oldBlocks
+      .map((block) => ({ block, payload: copyableBlock(block) }))
+      .filter(
+        (x): x is { block: Record<string, unknown>; payload: Record<string, unknown> } =>
+          !!x.payload,
+      )
+    const report: MigrationPageReport = {
+      sourceId: source.id,
+      title: source.title,
+      oldPageId: oldPage.id,
+      oldPageUrl: oldPage.url,
+      blocks: oldBlocks.length,
+      copied: 0,
+      skipped: oldBlocks.length - copyable.length,
+      status: 'would_migrate',
+    }
+
+    const newPage = await findPageBySourceId(
+      client,
+      input.videosDataSourceId,
+      input.videosSchema,
+      source.id,
+    )
+
+    if (newPage) {
+      report.newPageId = newPage.id
+      report.newPageUrl = newPage.url
+      report.status = 'already_migrated'
+      if (input.archiveOld && !input.dryRun) {
+        const newBlocks = await listAllBlocks(client, newPage.id)
+        if (newBlocks.length >= copyable.length) {
+          await client.pages.update({ page_id: oldPage.id, archived: true })
+          report.status = 'archived'
+          archived++
+        } else {
+          report.status = 'failed'
+          report.error = `VideosOP has ${newBlocks.length} blocks; BooksOP has ${copyable.length} copyable blocks.`
+        }
+      }
+      pages.push(report)
+      continue
+    }
+
+    if (input.dryRun) {
+      pages.push(report)
+      continue
+    }
+
+    try {
+      const created = await createSourcePage(client, input.videosDataSourceId, input.videosSchema, {
+        id: source.id,
+        text: '',
+        sourceId: source.id,
+        sourceName: source.title,
+        sourceType: 'youtube',
+        sourceUrl: source.url,
+        channelName: source.channelName,
+        contentType: source.contentType,
+        topics: source.topics,
+        createdAt: Date.now(),
+      })
+      report.newPageId = created.id
+      report.newPageUrl = created.url
+
+      // Preserve the source's last-captured date when the old page has one.
+      const captured = input.booksSchema.capturedProp
+        ? (oldPage.properties?.[input.booksSchema.capturedProp] as
+            | { date?: { start?: string } }
+            | undefined)
+        : undefined
+      if (input.videosSchema.capturedProp && captured?.date?.start) {
+        await client.pages
+          .update({
+            page_id: created.id,
+            properties: {
+              [input.videosSchema.capturedProp]: { date: { start: captured.date.start } },
+            } as never,
+          })
+          .catch((e) => console.warn('Could not copy Last captured:', e instanceof Error ? e.message : e))
+      }
+
+      const blockMap: Array<{ oldBlockId: string; newBlockId: string }> = []
+      for (let i = 0; i < copyable.length; i += 100) {
+        const batch = copyable.slice(i, i + 100)
+        const res = await client.blocks.children.append({
+          block_id: created.id,
+          children: batch.map((x) => x.payload) as never,
+        })
+        const results = res.results as Array<{ id: string }>
+        for (let j = 0; j < results.length; j++) {
+          const oldId = copyable[i + j]?.block.id
+          if (typeof oldId === 'string') {
+            blockMap.push({ oldBlockId: oldId, newBlockId: results[j].id })
+          }
+        }
+      }
+
+      const newBlocks = await listAllBlocks(client, created.id)
+      if (newBlocks.length < copyable.length) {
+        report.status = 'failed'
+        report.error = `Copied ${newBlocks.length} of ${copyable.length} blocks.`
+      } else {
+        report.status = 'migrated'
+        report.copied = copyable.length
+        report.blockMap = blockMap
+      }
+    } catch (e) {
+      report.status = 'failed'
+      report.error = e instanceof Error ? e.message : String(e)
+    }
+    pages.push(report)
+  }
+
+  return { dryRun: input.dryRun, pages, archived }
 }

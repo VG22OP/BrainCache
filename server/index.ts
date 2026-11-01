@@ -10,11 +10,13 @@ import {
   isCurrentSchema,
   listDataSources,
   makeClient,
+  migrateYouTubeEntries,
   prepareDataSource,
   SyncError,
   toSyncError,
   whoAmI,
   type CaptureDTO,
+  type MigrationInput,
   type NotionSchema,
 } from './notion.js'
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
@@ -167,6 +169,16 @@ app.delete('/api/notion/captures/:blockId', async (c) => {
   const client = requireNotion()
   await client.blocks.delete({ block_id: c.req.param('blockId') })
   return c.json({ ok: true })
+})
+
+// ---------- Notion migration ----------
+// Copy YouTube pages from BooksOP into VideosOP. Dry run first; archiving is
+// a separate, verified step and never deletes anything.
+
+app.post('/api/notion/migrate/youtube', async (c) => {
+  const client = requireNotion()
+  const body = await c.req.json<MigrationInput>()
+  return c.json(await migrateYouTubeEntries(client, body))
 })
 
 // ---------- YouTube transcripts ----------

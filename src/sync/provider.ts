@@ -17,6 +17,36 @@ export interface PushResult {
   containerId?: string
 }
 
+export interface MigrationSource {
+  id: string
+  title: string
+  url?: string
+  channelName?: string
+  contentType?: string
+  topics?: string[]
+}
+
+export interface MigrationPageReport {
+  sourceId: string
+  title: string
+  oldPageId: string
+  oldPageUrl?: string
+  newPageId?: string
+  newPageUrl?: string
+  blocks: number
+  copied: number
+  skipped: number
+  status: 'would_migrate' | 'migrated' | 'already_migrated' | 'archived' | 'failed'
+  error?: string
+  blockMap?: Array<{ oldBlockId: string; newBlockId: string }>
+}
+
+export interface MigrationReport {
+  dryRun: boolean
+  pages: MigrationPageReport[]
+  archived: number
+}
+
 /** Thrown by providers. `retryable` drives the outbox's backoff. */
 export class ProviderError extends Error {
   constructor(
@@ -52,18 +82,27 @@ export interface ExternalKnowledgeProvider {
     capture: Capture,
     source: Source | undefined,
     conn: ProviderConnection,
-    opts: { isRetry: boolean },
+    opts: { isRetry: boolean; topics?: string[] },
   ): Promise<PushResult>
   /**
    * Remove the external copy of a capture. Optional: providers that cannot
    * delete keep the copy, and the local database remains the source of truth.
    */
   deleteCapture?(externalId: string): Promise<void>
+  /** Optional one-off migration between two destinations (Notion today). */
+  migrateYouTube?(input: {
+    booksDataSourceId: string
+    videosDataSourceId: string
+    booksSchema: Record<string, unknown>
+    videosSchema: Record<string, unknown>
+    sources: MigrationSource[]
+    dryRun: boolean
+    archiveOld?: boolean
+  }): Promise<MigrationReport>
 }
 
 /** A page as the provider reports it, before it's cached as a KnowledgePage. */
-export interface RemotePage {
-  externalId: string
+export interface RemotePage {  externalId: string
   title: string
   icon?: string
   url?: string

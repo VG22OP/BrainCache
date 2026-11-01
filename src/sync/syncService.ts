@@ -78,7 +78,8 @@ class SyncService {
 
   isReady(providerId: string) {
     const c = this.state.connections.get(providerId)
-    return !!c?.destination && !this.state.reconnectNeeded.has(providerId)
+    if (!c || this.state.reconnectNeeded.has(providerId)) return false
+    return !!c.destination || !!c.destinations?.youtube
   }
 
   async saveConnection(input: ProviderConnection) {
@@ -97,7 +98,7 @@ class SyncService {
 
   async enqueue(captureId: ID) {
     for (const [providerId, conn] of this.state.connections) {
-      if (!conn.destination) continue
+      if (!conn.destination && !conn.destinations?.youtube) continue
       const rec: SyncRecord = {
         id: `${providerId}:${captureId}`,
         captureId,
@@ -130,6 +131,34 @@ class SyncService {
     if (!r || r.status === 'synced' || r.status === 'syncing') return
     await this.update(r, { status: 'pending', nextAttemptAt: Date.now(), lastError: undefined, attempts: Math.min(r.attempts, 1) })
     this.kick()
+  }
+
+  /**
+   * Re-push an edited capture. The old external block is removed first, so the
+   * page keeps one bullet per capture instead of accumulating versions.
+   */
+  async resync(captureId: ID) {
+    const rec = this.state.records.get(captureId)
+    if (rec?.status === 'synced' && rec.externalId) {
+      try {
+        await getProvider(rec.providerId).deleteCapture?.(rec.externalId)
+      } catch (e) {
+        console.error('Could not remove the old external capture', e)
+      }
+    }
+    if (rec) {
+      await db.syncRecords.delete(rec.id)
+      this.state.records.delete(captureId)
+    }
+    this.deleted.delete(captureId)
+    await this.enqueue(captureId)
+  }
+
+  /** Point a synced capture at its new external block after a migration. */
+  async updateExternal(captureId: ID, externalId: string, externalUrl?: string) {
+    const r = this.state.records.get(captureId)
+    if (!r) return
+    await this.update(r, { externalId, externalUrl })
   }
 
   async retryAllFailed() {
@@ -214,9 +243,15 @@ class SyncService {
     }
     const conn = this.state.connections.get(rec.providerId)!
     const source = await db.sources.get(capture.sourceId)
+    const links = await db.captureTopics.where('captureId').equals(capture.id).toArray()
+    const topicRows = links.length ? await db.topics.bulkGet(links.map((l) => l.topicId)) : []
+    const topics = topicRows.filter((t) => !!t).map((t) => t!.name)
     let r = await this.update(rec, { status: 'syncing' })
     try {
-      const res = await getProvider(rec.providerId).pushCapture(capture, source, conn, { isRetry: r.attempts > 0 })
+      const res = await getProvider(rec.providerId).pushCapture(capture, source, conn, {
+        isRetry: r.attempts > 0,
+        topics,
+      })
       this.state.serverReachable = true
       if (this.deleted.has(rec.captureId)) {
         try {
