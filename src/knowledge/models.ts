@@ -277,8 +277,8 @@ export interface YouTubeSummary {
   topics: YouTubeSummaryTopic[]
   /** Transcript hash this summary was generated from. Empty for video analysis. */
   transcriptHash: string
-  /** Whether the analysis came from the video itself or from its transcript. */
-  analysisSource?: 'gemini' | 'transcript'
+  /** Whether the analysis came from the video itself, its transcript, or extraction. */
+  analysisSource?: 'gemini' | 'transcript' | 'extractive'
   provider: string
   model?: string
   createdAt: number

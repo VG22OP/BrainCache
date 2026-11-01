@@ -1,3 +1,4 @@
+import './env.js'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -18,8 +19,9 @@ import {
 } from './notion.js'
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
-import { summarizeTranscript, SummaryError } from './ai.js'
+import { summarizeTranscript, SummaryError, summaryConfigured } from './ai.js'
 import { analyzeVideo, geminiConfigured } from './gemini.js'
+import { extractiveSummary } from './extractive.js'
 import { reflectOnVideo, type ReflectionInput } from './reflect.js'
 
 /**
@@ -186,8 +188,19 @@ app.post('/api/youtube/:videoId/summary', async (c) => {
       }),
     )
   }
+  if (summaryConfigured()) {
+    return c.json(
+      await summarizeTranscript({
+        videoId,
+        title: body.title,
+        segments: body.segments ?? [],
+        untimed: body.untimed,
+      }),
+    )
+  }
+  // No AI key: return a grounded extractive summary rather than an error.
   return c.json(
-    await summarizeTranscript({
+    extractiveSummary({
       videoId,
       title: body.title,
       segments: body.segments ?? [],

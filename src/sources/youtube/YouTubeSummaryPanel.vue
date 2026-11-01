@@ -24,6 +24,10 @@ const emit = defineEmits<{
 const selected = ref(new Set<string>())
 const copied = ref(false)
 
+const isExtractive = computed(
+  () => props.summary?.analysisSource === 'extractive' || props.summary?.provider === 'extractive',
+)
+
 const selectedPoints = computed(() => {
   const s = props.summary
   if (!s) return []
@@ -90,6 +94,12 @@ function delay(i: number) {
         <button @click="emit('generate')">Regenerate</button>
       </div>
 
+      <div v-if="isExtractive" class="sp__setup" role="status">
+        AI analysis is not configured, so this is an extractive summary built from the transcript.
+        Set <code>GEMINI_API_KEY</code> or <code>BRAINCACHE_AI_API_KEY</code> and
+        <code>BRAINCACHE_AI_MODEL</code> in <code>.env</code> for a synthesized summary.
+      </div>
+
       <p v-if="summary.overview" class="sp__overview">{{ summary.overview }}</p>
 
       <section
@@ -142,7 +152,14 @@ function delay(i: number) {
         <button class="sp__btn sp__btn--ghost" @click="emit('clear')">Clear</button>
       </div>
       <p class="sp__note">
-        AI-generated from the video · {{ summary.model ?? summary.provider }}. Not a verbatim quote.
+        <template v-if="isExtractive">
+          Extracted from the transcript · {{ summary.provider }}. Sentences may be shortened; not
+          AI-generated.
+        </template>
+        <template v-else>
+          AI-generated from the video · {{ summary.model ?? summary.provider }}. Not a verbatim
+          quote.
+        </template>
       </p>
     </template>
 
@@ -261,6 +278,22 @@ function delay(i: number) {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+.sp__setup {
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.sp__setup code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--hover);
+  font-size: 0.95em;
 }
 .sp__overview {
   margin: 0 0 var(--space-4);

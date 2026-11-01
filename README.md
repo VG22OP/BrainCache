@@ -23,6 +23,15 @@ npm run dev        # web on http://localhost:5173, local API on 127.0.0.1:8787
 | Back to source | Click the source chip on a captured note |
 | Organize | **Organize** — groups each source with its notes, no overlaps |
 
+## AI (optional)
+
+Copy `.env.example` to `.env` and fill in one provider. The server loads `.env.local` first, then `.env`; real environment variables win.
+
+- `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) analyzes the YouTube video directly. This is preferred when set.
+- `BRAINCACHE_AI_API_KEY` and `BRAINCACHE_AI_MODEL` use an OpenAI-compatible chat endpoint for transcript summaries and reflection. Set `BRAINCACHE_AI_BASE_URL` for another provider.
+
+Keys stay on the local server and never reach the browser. Without a key, the Summary tab falls back to a deterministic extractive summary built from the transcript, clearly labeled as extractive.
+
 ## Notion
 
 1. Create an internal integration at notion.so/profile/integrations and copy its secret.

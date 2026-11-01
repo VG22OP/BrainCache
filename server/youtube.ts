@@ -64,7 +64,11 @@ export class YouTubeError extends Error {
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
-const PROXY_URL = process.env.BRAINCACHE_TRANSCRIPT_PROVIDER_URL?.trim()
+
+/** Read lazily so `.env` loaded at startup is visible. */
+function proxyUrl(): string | undefined {
+  return process.env.BRAINCACHE_TRANSCRIPT_PROVIDER_URL?.trim()
+}
 
 /** 23:14, or 1:02:03 for long videos. */
 export function formatTime(seconds: number): string {
@@ -501,8 +505,9 @@ interface ProxyResponse {
 }
 
 async function fetchProxyTranscript(videoId: string, language?: string): Promise<TranscriptSegment[]> {
-  if (!PROXY_URL) return []
-  const url = new URL(PROXY_URL)
+  const proxy = proxyUrl()
+  if (!proxy) return []
+  const url = new URL(proxy)
   url.searchParams.set('videoId', videoId)
   if (language) url.searchParams.set('lang', language)
   const res = await get(url.toString())
@@ -614,7 +619,7 @@ export async function fetchYouTubeInfo(videoId: string, opts: { language?: strin
   }
 
   // 3. An optional self-hosted provider (cookies / PO token / proxy).
-  if (PROXY_URL) {
+  if (proxyUrl()) {
     try {
       const proxied = await fetchProxyTranscript(videoId, opts.language)
       if (proxied.length) {

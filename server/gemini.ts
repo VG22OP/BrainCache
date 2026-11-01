@@ -138,7 +138,7 @@ export async function analyzeVideo(input: {
 }): Promise<VideoSummary> {
   if (!geminiConfigured()) {
     throw new SummaryError(
-      'Gemini is not configured. Set GEMINI_API_KEY on the local API server (optionally GEMINI_MODEL).',
+      'Gemini is not configured. Set GEMINI_API_KEY in .env (or the server environment; optionally GEMINI_MODEL).',
       503,
       'gemini_not_configured',
     )

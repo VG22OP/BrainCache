@@ -27,8 +27,8 @@ export interface VideoSummary {
   overview: string
   topics: SummaryTopic[]
   transcriptHash: string
-  /** Whether the analysis came from the video itself or from its transcript. */
-  analysisSource?: 'gemini' | 'transcript'
+  /** Whether the analysis came from the video itself, its transcript, or extraction. */
+  analysisSource?: 'gemini' | 'transcript' | 'extractive'
   provider: string
   model?: string
   createdAt: number
@@ -276,7 +276,7 @@ export async function summarizeTranscript(input: {
 }): Promise<VideoSummary> {
   if (!summaryConfigured()) {
     throw new SummaryError(
-      'AI summarization is not configured. Set BRAINCACHE_AI_API_KEY and BRAINCACHE_AI_MODEL on the local API server (optionally BRAINCACHE_AI_BASE_URL for an OpenAI-compatible provider).',
+      'AI summarization is not configured. Set BRAINCACHE_AI_API_KEY and BRAINCACHE_AI_MODEL in .env (or the server environment; optionally BRAINCACHE_AI_BASE_URL for an OpenAI-compatible provider).',
       503,
       'ai_not_configured',
     )

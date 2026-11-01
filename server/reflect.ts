@@ -97,7 +97,7 @@ function validate(raw: unknown, input: ReflectionInput): ReflectionOutput {
 export async function reflectOnVideo(input: ReflectionInput): Promise<ReflectionOutput> {
   if (!summaryConfigured()) {
     throw new SummaryError(
-      'Reflection is not configured. Set BRAINCACHE_AI_API_KEY and BRAINCACHE_AI_MODEL on the local API server.',
+      'Reflection is not configured. Set BRAINCACHE_AI_API_KEY and BRAINCACHE_AI_MODEL in .env (or the server environment).',
       503,
       'ai_not_configured',
     )
