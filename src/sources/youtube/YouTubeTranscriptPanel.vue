@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Capture, CleanParagraph, TranscriptSegment, YouTubeTranscript } from '../../knowledge/models'
+import { captureSyncNotice } from '../../sync/captureSyncStatus'
+import { syncService } from '../../sync/syncService'
 import { formatTime } from './url'
 
 const props = defineProps<{
@@ -12,6 +14,7 @@ const props = defineProps<{
   capturedSegmentIds: Set<string>
   activeSegmentIds: Set<string>
   captureBySegment: Map<string, Capture>
+  captures: Capture[]
   notesEnabled: boolean
 }>()
 
@@ -26,6 +29,27 @@ const emit = defineEmits<{
 }>()
 
 const hoveredCaptureId = ref<string | null>(null)
+
+/** Why the captures for this video are or are not in Notion, in one line. */
+const syncNotice = computed(() =>
+  captureSyncNotice(
+    props.captures,
+    syncService.state.records,
+    syncService.state.connections.get('notion'),
+  ),
+)
+
+function retryFailed() {
+  for (const c of props.captures) {
+    if (syncService.state.records.get(c.id)?.status === 'failed') void syncService.retry(c.id)
+  }
+}
+
+function syncLocal() {
+  for (const c of props.captures) {
+    if (!syncService.state.records.get(c.id)) void syncService.enqueue(c.id)
+  }
+}
 
 const segments = computed<TranscriptSegment[]>(() => props.transcript?.segments ?? [])
 const tracks = computed(() => props.transcript?.tracks ?? [])
@@ -123,6 +147,25 @@ function delay(i: number) {
       <button class="tp__import" title="Paste a transcript from YouTube or a .vtt/.srt file" @click="emit('import')">
         Import
       </button>
+    </div>
+
+    <div v-if="syncNotice" class="tp__sync" :class="`tp__sync--${syncNotice.kind}`" role="status">
+      <span class="tp__sync-text">{{ syncNotice.text }}</span>
+      <button v-if="syncNotice.action === 'retry'" class="tp__sync-btn" @click="retryFailed">
+        Retry
+      </button>
+      <button v-else-if="syncNotice.action === 'sync'" class="tp__sync-btn" @click="syncLocal">
+        Sync now
+      </button>
+      <a
+        v-if="syncNotice.href"
+        class="tp__sync-link"
+        :href="syncNotice.href"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Open in Notion
+      </a>
     </div>
 
     <div v-if="transcript?.untimed && hasTranscript" class="tp__notice" role="status">
@@ -327,6 +370,53 @@ function delay(i: number) {
   color: var(--warn);
   font-size: var(--text-caption);
   line-height: 1.45;
+}
+.tp__sync {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.tp__sync-text {
+  flex: 1;
+  min-width: 0;
+}
+.tp__sync--error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.tp__sync--pending {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.tp__sync--local {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.tp__sync--synced {
+  background: var(--hover);
+  color: var(--text-3);
+}
+.tp__sync-btn,
+.tp__sync-link {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.tp__sync-btn:hover,
+.tp__sync-link:hover {
+  background: var(--surface);
 }
 .tp__skeleton-row {
   display: flex;

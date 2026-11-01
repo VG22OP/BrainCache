@@ -476,7 +476,9 @@ function buildLocator(ids: string[], startTime: number, endTime: number): YouTub
 const adapter: CaptureAdapter<YtPosition> = {
   objectId: props.object.id,
   source: () => source.value,
-  noteCard: true,
+  // Transcript captures stay in the transcript and sync to Notion; they do not
+  // spawn a note card on the canvas for every selection.
+  noteCard: false,
   hitTest,
   async resolve(a, b) {
     const segs = transcript.value?.segments ?? []
@@ -615,6 +617,7 @@ onBeforeUnmount(() => {
           :captured-segment-ids="capturedSegmentIds"
           :active-segment-ids="activeSegmentIds"
           :capture-by-segment="captureBySegment"
+          :captures="captures"
           :notes-enabled="notes.enabled"
           @update:view-mode="viewMode = $event"
           @language="onLanguage"
