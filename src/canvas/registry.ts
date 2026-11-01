@@ -12,6 +12,8 @@ export interface ObjectTypeDef {
   heavy: boolean
   defaultSize: { w: number; h: number }
   minSize: { w: number; h: number }
+  /** Content aspect ratio (width / height), excluding the frame header. */
+  contentAspectRatio?: number
   component: Component
 }
 
@@ -26,8 +28,9 @@ const types: Record<CanvasObjectType, ObjectTypeDef> = {
   youtube: {
     label: 'YouTube',
     heavy: true,
-    defaultSize: { w: 760, h: 480 },
-    minSize: { w: 380, h: 320 },
+    defaultSize: { w: 760, h: 462 },
+    minSize: { w: 380, h: 248 },
+    contentAspectRatio: 16 / 9,
     component: defineAsyncComponent(() => import('../sources/youtube/YouTubeObjectView.vue')),
   },
   note: {

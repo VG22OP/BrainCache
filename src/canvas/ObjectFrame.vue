@@ -14,6 +14,8 @@ import { laser } from './laser'
 
 const props = defineProps<{ object: CanvasObject; suspended: boolean; title: string }>()
 
+const HEADER_H = 34
+
 const view = useCanvasView()
 const ws = useWorkspace()
 const notes = useNotesMode()
@@ -115,10 +117,20 @@ function startManipulation(e: PointerEvent, kind: 'drag' | 'resize') {
     if (!last) return
     const dx = (last.clientX - start.cx) / view.camera.zoom
     const dy = (last.clientY - start.cy) / view.camera.zoom
-    live.value =
-      kind === 'drag'
-        ? { x: start.x + dx, y: start.y + dy, w: start.w, h: start.h }
-        : { x: start.x, y: start.y, w: Math.max(min.w, start.w + dx), h: Math.max(min.h, start.h + dy) }
+    if (kind === 'drag') {
+      live.value = { x: start.x + dx, y: start.y + dy, w: start.w, h: start.h }
+      return
+    }
+    const ratio = def.value.contentAspectRatio
+    if (ratio) {
+      // Keep the content at its natural aspect ratio; the header is extra.
+      const delta = Math.max(dx, dy * ratio)
+      const w = Math.max(min.w, start.w + delta)
+      const h = Math.max(min.h, w / ratio + HEADER_H)
+      live.value = { x: start.x, y: start.y, w, h }
+      return
+    }
+    live.value = { x: start.x, y: start.y, w: Math.max(min.w, start.w + dx), h: Math.max(min.h, start.h + dy) }
   }
   const onMove = (ev: PointerEvent) => {
     if (!began) {
@@ -154,7 +166,6 @@ function startManipulation(e: PointerEvent, kind: 'drag' | 'resize') {
 // untouched; the content just sees the screen size while maximized.
 const maximized = ref(false)
 const screenSize = ref({ w: window.innerWidth, h: window.innerHeight })
-const HEADER_H = 34
 
 function onWindowResize() {
   screenSize.value = { w: window.innerWidth, h: window.innerHeight }

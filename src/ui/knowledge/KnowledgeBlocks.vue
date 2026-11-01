@@ -42,7 +42,9 @@ function toggle(b: KnowledgeBlock) {
 
 function captureLabel(c: Capture) {
   if (c.locator.kind === 'pdf') return `p. ${c.locator.page}`
-  if (c.locator.kind === 'youtube') return formatTime(c.locator.startTime)
+  if (c.locator.kind === 'youtube') {
+    return c.locator.untimed ? 'no timestamp' : formatTime(c.locator.startTime)
+  }
   return 'source'
 }
 </script>

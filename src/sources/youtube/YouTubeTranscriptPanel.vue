@@ -125,6 +125,10 @@ function delay(i: number) {
       </button>
     </div>
 
+    <div v-if="transcript?.untimed && hasTranscript" class="tp__notice" role="status">
+      This transcript has no timestamps. Captures will not seek the video.
+    </div>
+
     <div v-if="loading" class="tp__skeleton" role="status" aria-label="Loading transcript">
       <div v-for="n in 6" :key="n" class="tp__skeleton-row">
         <span class="tp__skeleton-time" />
@@ -314,6 +318,15 @@ function delay(i: number) {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+.tp__notice {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-caption);
+  line-height: 1.45;
 }
 .tp__skeleton-row {
   display: flex;

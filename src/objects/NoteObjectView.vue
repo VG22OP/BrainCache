@@ -53,7 +53,7 @@ function onInput(e: Event) {
           <span class="note__source-name">{{ capture.sourceName }}</span>
           <span v-if="capture.locator.kind === 'pdf'">p. {{ capture.locator.page }}</span>
           <span v-else-if="capture.locator.kind === 'youtube'" class="note__time">
-            {{ formatTime(capture.locator.startTime) }}
+            {{ capture.locator.untimed ? 'no timestamp' : formatTime(capture.locator.startTime) }}
           </span>
         </button>
         <a

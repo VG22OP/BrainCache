@@ -36,7 +36,9 @@ function titleFor(o: CanvasObject) {
   const cap = o.data.captureId ? ws.captures.get(o.data.captureId) : undefined
   if (cap) {
     if (cap.locator.kind === 'pdf') return `${cap.sourceName} · p. ${cap.locator.page}`
-    if (cap.locator.kind === 'youtube') return `${cap.sourceName} · ${formatTime(cap.locator.startTime)}`
+    if (cap.locator.kind === 'youtube') {
+      return `${cap.sourceName} · ${cap.locator.untimed ? 'no timestamp' : formatTime(cap.locator.startTime)}`
+    }
     return cap.sourceName
   }
   return 'Note'

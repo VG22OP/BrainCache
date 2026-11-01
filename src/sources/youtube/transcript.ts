@@ -15,6 +15,8 @@ export interface YouTubeInfo {
   tracks: TranscriptTrack[]
   source: 'youtube' | 'proxy' | 'manual'
   hash: string
+  /** Imported transcript had no timestamps. */
+  untimed?: boolean
 }
 
 /**
@@ -65,6 +67,7 @@ function toStored(info: YouTubeInfo): YouTubeTranscript {
     source: info.source ?? 'youtube',
     fetchedAt: Date.now(),
     hash: info.hash || transcriptHash(info.segments),
+    ...(info.untimed ? { untimed: true } : {}),
   }
 }
 
@@ -99,19 +102,20 @@ export async function saveManualTranscript(
   text: string,
   language?: string,
 ): Promise<YouTubeTranscript> {
-  const segments = parseImportedTranscript(text)
-  if (!segments.length) {
-    throw new Error('No timestamped lines were found. Paste a VTT/SRT transcript or lines like "0:00 text".')
+  const parsed = parseImportedTranscriptWithMeta(text)
+  if (!parsed.segments.length) {
+    throw new Error('No transcript text was found. Paste a VTT/SRT transcript, timestamped lines, or plain text.')
   }
   const stored: YouTubeTranscript = {
     videoId,
     language,
-    segments,
+    segments: parsed.segments,
     status: 'ok',
     tracks: [],
     source: 'manual',
     fetchedAt: Date.now(),
-    hash: transcriptHash(segments),
+    hash: transcriptHash(parsed.segments),
+    ...(parsed.untimed ? { untimed: true } : {}),
   }
   await db.youtubeTranscripts.put(stored)
   return stored
@@ -226,11 +230,30 @@ export function parseTimestampedText(text: string): TranscriptSegment[] {
   return out
 }
 
+/** Plain text without timestamps: keep the words, mark the transcript untimed. */
+export function parsePlainText(text: string): TranscriptSegment[] {
+  return text
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, i) => ({ id: `seg-${i}`, start: 0, duration: 0, text: line }))
+}
+
+/** Detect and parse any transcript format the user pastes. */
+export function parseImportedTranscriptWithMeta(text: string): {
+  segments: TranscriptSegment[]
+  untimed: boolean
+} {
+  const trimmed = text.trim()
+  if (!trimmed) return { segments: [], untimed: false }
+  if (/^WEBVTT\b/.test(trimmed)) return { segments: parseVtt(trimmed), untimed: false }
+  if (/\d{1,2}:\d{2}:\d{2}[.,]\d{3}\s*-->/.test(trimmed)) return { segments: parseSrt(trimmed), untimed: false }
+  const timed = parseTimestampedText(trimmed)
+  if (timed.length) return { segments: timed, untimed: false }
+  return { segments: parsePlainText(trimmed), untimed: true }
+}
+
 /** Detect and parse any transcript format the user pastes. */
 export function parseImportedTranscript(text: string): TranscriptSegment[] {
-  const trimmed = text.trim()
-  if (!trimmed) return []
-  if (/^WEBVTT\b/.test(trimmed)) return parseVtt(trimmed)
-  if (/\d{1,2}:\d{2}:\d{2}[.,]\d{3}\s*-->/.test(trimmed)) return parseSrt(trimmed)
-  return parseTimestampedText(trimmed)
+  return parseImportedTranscriptWithMeta(text).segments
 }

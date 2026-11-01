@@ -19,6 +19,7 @@ import {
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
 import { summarizeTranscript, SummaryError } from './ai.js'
+import { analyzeVideo, geminiConfigured } from './gemini.js'
 
 /**
  * Local-only API server. Its one job is to hold the Notion secret and talk to
@@ -172,12 +173,24 @@ app.get('/api/youtube/:videoId', async (c) => {
 })
 
 app.post('/api/youtube/:videoId/summary', async (c) => {
-  const body = await c.req.json<{ title?: string; segments?: TranscriptSegment[] }>()
+  const body = await c.req.json<{ url?: string; title?: string; duration?: number; untimed?: boolean; segments?: TranscriptSegment[] }>()
+  const videoId = c.req.param('videoId')
+  if (geminiConfigured()) {
+    return c.json(
+      await analyzeVideo({
+        videoId,
+        url: body.url ?? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+        title: body.title,
+        duration: body.duration,
+      }),
+    )
+  }
   return c.json(
     await summarizeTranscript({
-      videoId: c.req.param('videoId'),
+      videoId,
       title: body.title,
       segments: body.segments ?? [],
+      untimed: body.untimed,
     }),
   )
 })

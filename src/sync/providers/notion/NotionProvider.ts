@@ -94,8 +94,9 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
             ? {
                 videoTitle: ytSource?.title ?? ytSource?.name,
                 channelName: ytSource?.channelName,
-                timestamp: video.startTime,
-                videoUrl: youtubeWatchUrl(video.videoId, video.startTime),
+                timestamp: video.untimed ? undefined : video.startTime,
+                untimed: video.untimed,
+                videoUrl: video.untimed ? undefined : youtubeWatchUrl(video.videoId, video.startTime),
               }
             : {}),
           createdAt: capture.createdAt,

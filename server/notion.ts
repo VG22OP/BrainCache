@@ -22,6 +22,8 @@ export interface CaptureDTO {
   channelName?: string
   /** Watch URL already carrying the timestamp. */
   videoUrl?: string
+  /** Imported transcript had no timestamps; do not show a time. */
+  untimed?: boolean
   /** `ai_key_point` marks generated content so it is never shown as a quote. */
   captureKind?: string
   createdAt: number
@@ -201,7 +203,9 @@ function captureBullet(c: CaptureDTO) {
   if (c.page != null) {
     rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
   }
-  if (c.timestamp != null) {
+  if (c.untimed) {
+    rich.push({ type: 'text', text: { content: '  — no timestamp' }, annotations: { italic: true, color: 'gray' } })
+  } else if (c.timestamp != null) {
     // The timestamp links back to the exact moment; the title/channel follow in gray.
     rich.push({
       type: 'text',

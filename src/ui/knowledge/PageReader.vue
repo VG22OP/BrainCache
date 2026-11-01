@@ -129,7 +129,7 @@ const notice = computed(() => {
             <li v-for="c in pending" :key="c.id">
               <span>{{ c.text }}</span>
               <button class="jump" :title="`Show in ${c.sourceName}`" @click="emit('jump', c)">
-                ↗ {{ c.locator.kind === 'pdf' ? `p. ${c.locator.page}` : c.locator.kind === 'youtube' ? formatTime(c.locator.startTime) : 'source' }}
+                ↗ {{ c.locator.kind === 'pdf' ? `p. ${c.locator.page}` : c.locator.kind === 'youtube' ? (c.locator.untimed ? 'no timestamp' : formatTime(c.locator.startTime)) : 'source' }}
               </button>
               <span class="sync" :class="{ failed: syncLabel(c) === 'Sync failed' }">{{ syncLabel(c) }}</span>
             </li>

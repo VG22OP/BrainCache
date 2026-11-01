@@ -22,6 +22,7 @@ import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
 import { formatTime, youtubeWatchUrl } from './url'
 import YouTubeTranscriptPanel from './YouTubeTranscriptPanel.vue'
 import YouTubeSummaryPanel from './YouTubeSummaryPanel.vue'
+import YouTubeReflectPanel from './YouTubeReflectPanel.vue'
 import YouTubeImportDialog from './YouTubeImportDialog.vue'
 
 const props = defineProps<{ object: YouTubeObject; suspended: boolean; fullscreen?: boolean }>()
@@ -35,6 +36,9 @@ const videoId = computed(() => (source.value?.type === 'youtube' ? source.value.
 const title = computed(() => source.value?.name ?? 'YouTube')
 const channel = computed(() => (source.value?.type === 'youtube' ? source.value.channelName : undefined))
 const sourceDuration = computed(() => (source.value?.type === 'youtube' ? (source.value.duration ?? 0) : 0))
+const videoUrl = computed(() =>
+  source.value?.type === 'youtube' ? source.value.url : youtubeWatchUrl(videoId.value),
+)
 
 // ---------- Player ----------
 const playerHost = ref<HTMLElement | null>(null)
@@ -135,7 +139,6 @@ function destroyPlayer() {
 const transcript = shallowRef<YouTubeTranscript | null>(null)
 const transcriptLoading = ref(false)
 const transcriptError = ref<string | null>(null)
-const transcriptOpen = ref(!!props.fullscreen)
 const viewMode = ref<'clean' | 'raw'>('clean')
 const language = ref<string | undefined>(undefined)
 
@@ -212,15 +215,12 @@ async function loadTranscriptData(refresh = false) {
         thumbnailUrl: t.thumbnailUrl,
       })
     }
-    if (t.status !== 'ok') {
-      transcriptError.value = t.error ?? 'Transcript unavailable.'
-    } else {
-      const cached = await getCachedSummary(videoId.value)
-      if (cached) {
-        summary.value = cached
-        summaryStale.value = isSummaryStale(cached, t.hash)
-      }
-      applyReveal(notes.reveal)
+    if (t.status !== 'ok') transcriptError.value = t.error ?? 'Transcript unavailable.'
+    else applyReveal(notes.reveal)
+    const cached = await getCachedSummary(videoId.value)
+    if (cached) {
+      summary.value = cached
+      summaryStale.value = isSummaryStale(cached, t.hash)
     }
   } catch (e) {
     transcriptError.value = e instanceof Error ? e.message : 'Could not load the transcript.'
@@ -252,6 +252,11 @@ async function onImport(text: string) {
     transcript.value = t
     transcriptError.value = null
     importOpen.value = false
+    const cached = await getCachedSummary(videoId.value)
+    if (cached) {
+      summary.value = cached
+      summaryStale.value = isSummaryStale(cached, t.hash)
+    }
     applyReveal(notes.reveal)
   } catch (e) {
     importError.value = e instanceof Error ? e.message : 'Could not import the transcript.'
@@ -260,8 +265,16 @@ async function onImport(text: string) {
   }
 }
 
-// ---------- Summary ----------
-const tab = ref<'transcript' | 'keypoints'>('transcript')
+// ---------- Research tabs ----------
+type TabId = 'transcript' | 'keypoints' | 'summary' | 'reflect'
+const tabs: Array<{ id: TabId; label: string; future?: boolean }> = [
+  { id: 'transcript', label: 'Transcript' },
+  { id: 'keypoints', label: 'Key Points' },
+  { id: 'summary', label: 'Summary' },
+  { id: 'reflect', label: 'Reflect', future: true },
+]
+const tab = ref<TabId>('transcript')
+
 const summary = shallowRef<YouTubeSummary | null>(null)
 const summaryLoading = ref(false)
 const summaryError = ref<string | null>(null)
@@ -269,24 +282,30 @@ const summaryStale = ref(false)
 
 async function runSummary() {
   if (summaryLoading.value) return
-  const t = transcript.value
-  if (!t || t.status !== 'ok') return
   summaryLoading.value = true
   summaryError.value = null
   try {
-    const s = await generateSummary({ videoId: videoId.value, title: title.value, segments: t.segments })
+    const t = transcript.value
+    const s = await generateSummary({
+      videoId: videoId.value,
+      url: videoUrl.value,
+      title: title.value,
+      duration: sourceDuration.value || duration.value || undefined,
+      untimed: t?.untimed === true,
+      segments: t?.status === 'ok' ? t.segments : [],
+    })
     summary.value = s
     summaryStale.value = false
   } catch (e) {
-    summaryError.value = e instanceof Error ? e.message : 'Could not generate a summary.'
+    summaryError.value = e instanceof Error ? e.message : 'Could not generate insights.'
   } finally {
     summaryLoading.value = false
   }
 }
 
-/** Open the Key Points tab, generating only when there is no fresh summary. */
-function openSummary() {
-  tab.value = 'keypoints'
+/** Open the Summary tab, generating only when there is no fresh analysis. */
+function openInsights() {
+  tab.value = 'summary'
   if (!summary.value || summaryStale.value) void runSummary()
 }
 
@@ -297,14 +316,28 @@ async function clearSummary() {
   summaryStale.value = false
 }
 
-function baseCapture(text: string, locator: YouTubeLocator, originalText?: string): Capture | null {
+function summaryText(s: YouTubeSummary): string {
+  return [
+    s.overview,
+    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${formatTime(k.startTime)} — ${k.text}`)]),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+function baseCapture(
+  text: string,
+  locator: YouTubeLocator,
+  kind: 'ai_key_point' | 'ai_summary',
+  originalText?: string,
+): Capture | null {
   if (!ws.canvas) return null
   return {
     id: newId(),
     type: 'capture',
     text,
     ...(originalText ? { originalText } : {}),
-    captureKind: 'ai_key_point',
+    captureKind: kind,
     sourceId: sourceId.value,
     sourceType: 'youtube',
     sourceName: title.value,
@@ -329,30 +362,58 @@ async function saveKeyPoint(kp: YouTubeSummaryKeyPoint) {
       segmentIds: kp.segmentIds,
       ...(cited.length ? { startSegment: segs.indexOf(cited[0]), endSegment: segs.indexOf(cited[cited.length - 1]) } : {}),
     },
+    'ai_key_point',
     originalText || undefined,
   )
   if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
 }
 
-async function saveOutline() {
-  const s = summary.value
-  if (!s) return
-  const lines = [
-    s.overview,
-    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${formatTime(k.startTime)} — ${k.text}`)]),
-  ].filter(Boolean)
+async function saveSelected(points: YouTubeSummaryKeyPoint[]) {
+  for (const kp of points) await saveKeyPoint(kp)
+}
+
+/**
+ * Place a whole-outline capture. Transcript-grounded summaries use the cited
+ * segments; video analyses use their key-point timestamps. With neither, the
+ * capture is marked untimed rather than claiming 0:00.
+ */
+function summaryLocator(s: YouTubeSummary): YouTubeLocator {
   const ids = [...new Set(s.topics.flatMap((t) => t.keyPoints.flatMap((k) => k.segmentIds)))]
   const segs = transcript.value?.segments ?? []
   const cited = segs.filter((x) => ids.includes(x.id))
-  const startTime = cited.length ? Math.min(...cited.map((x) => x.start)) : 0
-  const endTime = cited.length ? Math.max(...cited.map((x) => x.start + (x.duration || 0))) : undefined
-  const capture = baseCapture(lines.join('\n'), {
-    kind: 'youtube',
-    videoId: videoId.value,
-    startTime,
-    ...(endTime != null ? { endTime } : {}),
-    segmentIds: ids,
-  })
+  if (cited.length) {
+    return {
+      kind: 'youtube',
+      videoId: videoId.value,
+      startTime: Math.min(...cited.map((x) => x.start)),
+      endTime: Math.max(...cited.map((x) => x.start + (x.duration || 0))),
+      segmentIds: ids,
+    }
+  }
+  const points = s.topics.flatMap((t) => t.keyPoints)
+  if (points.length) {
+    return {
+      kind: 'youtube',
+      videoId: videoId.value,
+      startTime: Math.min(...points.map((k) => k.startTime)),
+      endTime: Math.max(...points.map((k) => k.endTime ?? k.startTime)),
+      segmentIds: [],
+    }
+  }
+  return { kind: 'youtube', videoId: videoId.value, startTime: 0, untimed: true }
+}
+
+async function saveOutline() {
+  const s = summary.value
+  if (!s) return
+  const capture = baseCapture(summaryText(s), summaryLocator(s), 'ai_key_point')
+  if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
+}
+
+async function saveSummary() {
+  const s = summary.value
+  if (!s) return
+  const capture = baseCapture(summaryText(s), summaryLocator(s), 'ai_summary')
   if (capture) await saveCapture(capture, { noteCard: true, anchorObjectId: props.object.id })
 }
 
@@ -406,6 +467,7 @@ function buildLocator(ids: string[], startTime: number, endTime: number): YouTub
     startTime,
     endTime,
     segmentIds: ids,
+    ...(transcript.value?.untimed ? { untimed: true } : {}),
     ...(first >= 0 ? { startSegment: first } : {}),
     ...(last >= 0 ? { endSegment: last } : {}),
   }
@@ -434,27 +496,11 @@ function onPoint(e: PointerEvent) {
   void notes.handlePoint(adapter, e.clientX, e.clientY, e.shiftKey)
 }
 
-// ---------- Layout ----------
-const COMPACT_H = 480
-const EXPANDED_H = 760
-
-function setTranscriptOpen(open: boolean) {
-  transcriptOpen.value = open
-  if (props.fullscreen) return
-  const expanded = transcript.value?.status === 'ok' ? EXPANDED_H : 560
-  const target = open ? Math.max(props.object.h, expanded) : COMPACT_H
-  if (props.object.h !== target) ws.updateObject(props.object.id, { h: target })
-}
-
-function toggleTranscript() {
-  setTranscriptOpen(!transcriptOpen.value)
-}
-
+// ---------- Reveal ----------
 function applyReveal(r: { sourceId: string; locator: Locator } | null) {
   if (!r || r.sourceId !== sourceId.value || r.locator.kind !== 'youtube') return
   seek(r.locator.startTime)
   if (props.fullscreen) tab.value = 'transcript'
-  else setTranscriptOpen(true)
 }
 
 // ---------- Lifecycle ----------
@@ -462,9 +508,8 @@ watch(() => notes.reveal, (r) => applyReveal(r))
 watch(
   () => notes.flash,
   (f) => {
-    if (f && f.objectId === props.object.id && f.locator.kind === 'youtube') {
-      if (props.fullscreen) tab.value = 'transcript'
-      else setTranscriptOpen(true)
+    if (f && f.objectId === props.object.id && f.locator.kind === 'youtube' && props.fullscreen) {
+      tab.value = 'transcript'
     }
   },
 )
@@ -491,14 +536,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="yt" :class="{ 'yt--full': fullscreen, 'yt--notes': notes.enabled, 'yt--transcript': !fullscreen && transcriptOpen }">
+  <div class="yt" :class="{ 'yt--full': fullscreen, 'yt--notes': notes.enabled }">
     <div class="yt__main">
-      <div class="yt__player">
-        <div :key="playerKey" ref="playerHost" class="yt__player-host" />
-        <div v-if="playerError" class="yt__player-error">{{ playerError }}</div>
+      <div class="yt__stage">
+        <div class="yt__player">
+          <div :key="playerKey" ref="playerHost" class="yt__player-host" />
+          <div v-if="playerError" class="yt__player-error">{{ playerError }}</div>
+        </div>
       </div>
 
-      <div class="yt__bar">
+      <div v-if="fullscreen" class="yt__bar">
         <span
           class="yt__status"
           :class="`yt__status--${transcriptStatus.cls}`"
@@ -506,12 +553,8 @@ onBeforeUnmount(() => {
           :aria-label="transcriptStatus.label"
           role="img"
         />
-        <div v-if="!fullscreen" class="yt__titles">
-          <strong :title="title">{{ title }}</strong>
-          <span v-if="channel">{{ channel }}</span>
-        </div>
-        <div v-else class="yt__spacer" />
         <span class="yt__clock">{{ formatTime(currentTime) }} / {{ formatTime(duration || sourceDuration) }}</span>
+        <span v-if="channel" class="yt__channel" :title="channel">{{ channel }}</span>
         <a
           class="yt__open"
           :href="youtubeWatchUrl(videoId, currentTime)"
@@ -524,23 +567,12 @@ onBeforeUnmount(() => {
             <path d="M4 2h6v6M10 2 2 10" />
           </svg>
         </a>
-        <button
-          v-if="!fullscreen"
-          class="yt__btn"
-          :class="{ on: transcriptOpen }"
-          :aria-pressed="transcriptOpen"
-          @click="toggleTranscript"
-        >
-          Transcript
-          <svg class="yt__chevron" :class="{ open: transcriptOpen }" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
-            <path d="m3 4.5 3 3 3-3" />
-          </svg>
-        </button>
-        <button v-if="fullscreen" class="yt__btn yt__btn--primary" @click="openSummary">
+        <div class="yt__spacer" />
+        <button class="yt__btn yt__btn--primary" @click="openInsights">
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <path d="M6 1.5 7.2 4.8 10.5 6 7.2 7.2 6 10.5 4.8 7.2 1.5 6 4.8 4.8Z" />
           </svg>
-          Summarize
+          Generate insights
         </button>
         <button
           class="yt__btn"
@@ -555,26 +587,18 @@ onBeforeUnmount(() => {
 
     <aside v-if="fullscreen" class="yt__right">
       <div class="yt__tabs" role="tablist" aria-label="Video research">
-        <span class="yt__tab-pill" :class="{ right: tab === 'keypoints' }" aria-hidden="true" />
         <button
-          id="yt-tab-transcript"
+          v-for="t in tabs"
+          :id="`yt-tab-${t.id}`"
+          :key="t.id"
           role="tab"
-          aria-controls="yt-panel-transcript"
-          :aria-selected="tab === 'transcript'"
-          :class="{ on: tab === 'transcript' }"
-          @click="tab = 'transcript'"
+          :aria-controls="`yt-panel-${t.id}`"
+          :aria-selected="tab === t.id"
+          :class="{ on: tab === t.id }"
+          @click="tab = t.id"
         >
-          Transcript
-        </button>
-        <button
-          id="yt-tab-keypoints"
-          role="tab"
-          aria-controls="yt-panel-keypoints"
-          :aria-selected="tab === 'keypoints'"
-          :class="{ on: tab === 'keypoints' }"
-          @click="tab = 'keypoints'"
-        >
-          Key Points
+          {{ t.label }}
+          <span v-if="t.future" class="yt__future">Future</span>
         </button>
       </div>
       <Transition name="yt-tab" mode="out-in">
@@ -602,47 +626,51 @@ onBeforeUnmount(() => {
           @delete-capture="ws.deleteCapture($event)"
         />
         <YouTubeSummaryPanel
-          v-else
+          v-else-if="tab === 'keypoints'"
           id="yt-panel-keypoints"
           key="keypoints"
           role="tabpanel"
           aria-label="Key points"
+          mode="keypoints"
           :summary="summary"
           :loading="summaryLoading"
           :error="summaryError"
           :stale="summaryStale"
-          :has-transcript="transcript?.status === 'ok'"
           @generate="runSummary"
           @seek="seek"
           @save-key-point="saveKeyPoint"
+          @save-selected="saveSelected"
           @save-outline="saveOutline"
           @clear="clearSummary"
         />
+        <YouTubeSummaryPanel
+          v-else-if="tab === 'summary'"
+          id="yt-panel-summary"
+          key="summary"
+          role="tabpanel"
+          aria-label="Summary"
+          mode="summary"
+          :summary="summary"
+          :loading="summaryLoading"
+          :error="summaryError"
+          :stale="summaryStale"
+          @generate="runSummary"
+          @seek="seek"
+          @save-summary="saveSummary"
+          @clear="clearSummary"
+        />
+        <YouTubeReflectPanel
+          v-else
+          id="yt-panel-reflect"
+          key="reflect"
+          role="tabpanel"
+          aria-label="Reflect"
+          :captures="captures"
+          :video-id="videoId"
+          :title="title"
+        />
       </Transition>
     </aside>
-
-    <Transition name="yt-panel">
-      <div v-if="!fullscreen && transcriptOpen" class="yt__panel">
-        <YouTubeTranscriptPanel
-          :transcript="transcript"
-          :loading="transcriptLoading"
-          :error="transcriptError"
-          :view-mode="viewMode"
-          :clean-paragraphs="cleanParagraphs"
-          :captured-segment-ids="capturedSegmentIds"
-          :active-segment-ids="activeSegmentIds"
-          :capture-by-segment="captureBySegment"
-          :notes-enabled="notes.enabled"
-          @update:view-mode="viewMode = $event"
-          @language="onLanguage"
-          @retry="loadTranscriptData(true)"
-          @import="openImport"
-          @seek="seek"
-          @point="onPoint"
-          @delete-capture="ws.deleteCapture($event)"
-        />
-      </div>
-    </Transition>
 
     <YouTubeImportDialog
       v-if="importOpen"
@@ -669,10 +697,16 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
 }
-.yt__player {
-  position: relative;
+.yt__stage {
   flex: 1;
   min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.yt__player {
+  position: relative;
+  width: 100%;
+  height: 100%;
   background: #000;
   overflow: hidden;
 }
@@ -702,7 +736,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
   font-size: var(--text-caption);
 }
 .yt__status {
@@ -727,35 +760,20 @@ onBeforeUnmount(() => {
     opacity: 0.35;
   }
 }
-.yt__titles {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.yt__spacer {
-  flex: 1;
-}
-.yt__titles strong,
-.yt__titles span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.yt__titles strong {
-  font-size: var(--text-small);
-  font-weight: 600;
-}
-.yt__titles span {
-  color: var(--text-3);
-  font-size: var(--text-caption);
-}
 .yt__clock {
   flex: none;
   color: var(--text-3);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
+}
+.yt__channel {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: var(--text-caption);
 }
 .yt__open {
   flex: none;
@@ -779,6 +797,9 @@ onBeforeUnmount(() => {
 .yt__open:hover {
   background: var(--hover);
   color: var(--text);
+}
+.yt__spacer {
+  flex: 1;
 }
 .yt__btn {
   flex: none;
@@ -820,29 +841,8 @@ onBeforeUnmount(() => {
   background: var(--accent-strong);
   color: var(--accent-text);
 }
-.yt__chevron {
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.yt__chevron.open {
-  transform: rotate(180deg);
-}
-.yt__panel {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-/* Normal window with the transcript open: keep the video at 16:9 and give the
-   remaining height to the transcript instead of splitting the window in half. */
-.yt--transcript .yt__main {
-  flex: none;
-}
-.yt--transcript .yt__player {
-  flex: none;
-  aspect-ratio: 16 / 9;
-}
 .yt__right {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 320px;
   min-height: 0;
   display: flex;
@@ -850,31 +850,18 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--border);
 }
 .yt__tabs {
-  position: relative;
   flex: none;
   display: flex;
   gap: 2px;
   padding: 6px var(--space-2);
   border-bottom: 1px solid var(--border);
-}
-.yt__tab-pill {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: var(--space-2);
-  width: calc((100% - 18px) / 2);
-  border-radius: var(--radius-medium);
-  background: var(--accent-soft);
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.yt__tab-pill.right {
-  transform: translateX(calc(100% + 2px));
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .yt__tabs button {
-  position: relative;
-  z-index: 1;
   flex: 1;
-  height: 26px;
+  min-width: 64px;
+  height: 28px;
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-medium);
@@ -882,38 +869,37 @@ onBeforeUnmount(() => {
   color: var(--text-2);
   font: inherit;
   font-size: var(--text-caption);
+  white-space: nowrap;
   cursor: pointer;
 }
 .yt__tabs button.on {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.yt__future {
+  margin-left: 4px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-micro);
+  color: var(--text-3);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .yt--full {
   flex-direction: row;
 }
 .yt--full .yt__main {
-  flex: 1.6;
+  flex: 1.6 1 0;
   min-width: 0;
 }
-.yt--full .yt__bar {
-  border-bottom: 0;
-}
 .yt--full .yt__player {
-  flex: 1;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
 }
-.yt.is-notes-mode .yt__panel,
 .yt.is-notes-mode .yt__right {
   cursor: text;
-}
-.yt-panel-enter-active,
-.yt-panel-leave-active {
-  transition:
-    opacity var(--duration-base) var(--ease-out),
-    transform var(--duration-base) var(--ease-out);
-}
-.yt-panel-enter-from,
-.yt-panel-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
 }
 .yt-tab-enter-active,
 .yt-tab-leave-active {

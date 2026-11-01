@@ -27,6 +27,8 @@ export interface VideoSummary {
   overview: string
   topics: SummaryTopic[]
   transcriptHash: string
+  /** Whether the analysis came from the video itself or from its transcript. */
+  analysisSource?: 'gemini' | 'transcript'
   provider: string
   model?: string
   createdAt: number
@@ -258,12 +260,21 @@ export async function summarizeTranscript(input: {
   videoId: string
   title?: string
   segments: TranscriptSegment[]
+  /** The imported transcript has no timestamps; key points cannot be placed. */
+  untimed?: boolean
 }): Promise<VideoSummary> {
   if (!summaryConfigured()) {
     throw new SummaryError(
       'AI summarization is not configured. Set BRAINCACHE_AI_API_KEY and BRAINCACHE_AI_MODEL on the local API server (optionally BRAINCACHE_AI_BASE_URL for an OpenAI-compatible provider).',
       503,
       'ai_not_configured',
+    )
+  }
+  if (input.untimed) {
+    throw new SummaryError(
+      'This transcript has no timestamps, so key points cannot be placed on the video. Import a timed transcript or configure Gemini for video analysis.',
+      422,
+      'transcript_untimed',
     )
   }
   const segments = input.segments.filter((s) => s && typeof s.id === 'string' && typeof s.text === 'string')
@@ -290,6 +301,7 @@ export async function summarizeTranscript(input: {
     overview,
     topics,
     transcriptHash: transcriptHash(segments),
+    analysisSource: 'transcript',
     provider: 'openai-compatible',
     model,
     createdAt: Date.now(),

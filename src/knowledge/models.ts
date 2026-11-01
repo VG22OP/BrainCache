@@ -118,12 +118,14 @@ export interface YouTubeLocator {
   endSegment?: number
   /** Stable ids of the transcript segments behind this capture. */
   segmentIds?: string[]
+  /** Imported transcript had no timestamps; startTime is not meaningful. */
+  untimed?: boolean
 }
 
 export type Locator = PdfLocator | YouTubeLocator
 // later: | { kind: 'web'; url: string; selector: string }
 
-export type CaptureKind = 'transcript_excerpt' | 'ai_key_point'
+export type CaptureKind = 'transcript_excerpt' | 'ai_key_point' | 'ai_summary'
 
 export interface Capture {
   id: ID
@@ -190,6 +192,8 @@ export interface YouTubeTranscript {
   fetchedAt: number
   /** Hash of the segment text, so summaries can be marked stale. */
   hash: string
+  /** Imported transcript had no timestamps. */
+  untimed?: boolean
 }
 
 /** A readable paragraph built from raw segments, with exact provenance. */
@@ -222,11 +226,23 @@ export interface YouTubeSummary {
   videoId: string
   overview: string
   topics: YouTubeSummaryTopic[]
-  /** Transcript hash this summary was generated from. */
+  /** Transcript hash this summary was generated from. Empty for video analysis. */
   transcriptHash: string
+  /** Whether the analysis came from the video itself or from its transcript. */
+  analysisSource?: 'gemini' | 'transcript'
   provider: string
   model?: string
   createdAt: number
+}
+
+/** Structured result of the reflective agent. */
+export interface ReflectionResult {
+  relatedThoughtId?: ID
+  relatedThoughtText?: string
+  relatedCaptureId?: ID
+  newInformation: string
+  question: string
+  note?: string
 }
 
 // ---------- Knowledge library (local cache of a provider's pages) ----------

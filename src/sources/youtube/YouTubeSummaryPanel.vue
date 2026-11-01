@@ -1,22 +1,67 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { YouTubeSummary, YouTubeSummaryKeyPoint } from '../../knowledge/models'
 import { formatTime } from './url'
 
-defineProps<{
+const props = defineProps<{
   summary: YouTubeSummary | null
   loading: boolean
   error: string | null
   stale: boolean
-  hasTranscript: boolean
+  mode: 'keypoints' | 'summary'
 }>()
 
 const emit = defineEmits<{
   generate: []
   seek: [seconds: number]
   'save-key-point': [keyPoint: YouTubeSummaryKeyPoint]
+  'save-selected': [keyPoints: YouTubeSummaryKeyPoint[]]
   'save-outline': []
+  'save-summary': []
   clear: []
 }>()
+
+const selected = ref(new Set<string>())
+const copied = ref(false)
+
+const selectedPoints = computed(() => {
+  const s = props.summary
+  if (!s) return []
+  return s.topics.flatMap((t) => t.keyPoints).filter((k) => selected.value.has(k.id))
+})
+
+const summaryText = computed(() => {
+  const s = props.summary
+  if (!s) return ''
+  return [
+    s.overview,
+    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${formatTime(k.startTime)} — ${k.text}`)]),
+  ]
+    .filter(Boolean)
+    .join('\n')
+})
+
+function toggle(id: string) {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selected.value = next
+}
+
+function saveSelected() {
+  if (selectedPoints.value.length) emit('save-selected', selectedPoints.value)
+}
+
+async function copySummary() {
+  if (!summaryText.value) return
+  try {
+    await navigator.clipboard.writeText(summaryText.value)
+    copied.value = true
+    window.setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    // Clipboard access can be denied; leave the label unchanged.
+  }
+}
 
 function delay(i: number) {
   return `${Math.min(i, 10) * 24}ms`
@@ -25,18 +70,7 @@ function delay(i: number) {
 
 <template>
   <div class="sp" data-scrollable>
-    <div v-if="!hasTranscript" class="sp__state" role="status">
-      <span class="sp__state-icon" aria-hidden="true">
-        <svg viewBox="0 0 16 16" width="16" height="16">
-          <path d="M4 2h5l3 3v9H4z" />
-          <path d="M9 2v3h3M6 8h4M6 11h4" />
-        </svg>
-      </span>
-      <strong>No transcript yet</strong>
-      <p>BrainCache summarizes the transcript, never the video's title or thumbnail. Add a transcript first.</p>
-    </div>
-
-    <div v-else-if="loading" class="sp__skeleton" role="status" aria-label="Generating summary">
+    <div v-if="loading" class="sp__skeleton" role="status" aria-label="Generating insights">
       <div class="sp__skeleton-line" style="width: 92%" />
       <div class="sp__skeleton-line" style="width: 76%" />
       <div class="sp__skeleton-block" />
@@ -45,14 +79,14 @@ function delay(i: number) {
 
     <div v-else-if="error" class="sp__state sp__state--error" role="alert">
       <span class="sp__state-icon sp__state-icon--error" aria-hidden="true">!</span>
-      <strong>Summary unavailable</strong>
+      <strong>{{ mode === 'keypoints' ? 'Key points unavailable' : 'Summary unavailable' }}</strong>
       <p>{{ error }}</p>
       <button class="sp__btn" @click="emit('generate')">Try again</button>
     </div>
 
     <template v-else-if="summary">
       <div v-if="stale" class="sp__stale" role="status">
-        The transcript changed since this summary was generated.
+        The transcript changed since this analysis was generated.
         <button @click="emit('generate')">Regenerate</button>
       </div>
 
@@ -71,6 +105,9 @@ function delay(i: number) {
             :key="kp.id"
             :style="{ animationDelay: delay(ti + ki) }"
           >
+            <label v-if="mode === 'keypoints'" class="sp__check" :title="`Select ${kp.text}`">
+              <input type="checkbox" :checked="selected.has(kp.id)" @change="toggle(kp.id)" />
+            </label>
             <button
               class="sp__stamp"
               :title="`Seek to ${formatTime(kp.startTime)}`"
@@ -80,7 +117,12 @@ function delay(i: number) {
               {{ formatTime(kp.startTime) }}
             </button>
             <span class="sp__point">{{ kp.text }}</span>
-            <button class="sp__save" title="Save this key point as a capture" @click="emit('save-key-point', kp)">
+            <button
+              v-if="mode === 'keypoints'"
+              class="sp__save"
+              title="Save this key point as a capture"
+              @click="emit('save-key-point', kp)"
+            >
               Save
             </button>
           </li>
@@ -88,12 +130,19 @@ function delay(i: number) {
       </section>
 
       <div class="sp__footer">
-        <button class="sp__btn" @click="emit('save-outline')">Save outline</button>
+        <template v-if="mode === 'keypoints'">
+          <button class="sp__btn" :disabled="!selectedPoints.length" @click="saveSelected">Save selected</button>
+          <button class="sp__btn sp__btn--ghost" @click="emit('save-outline')">Save outline</button>
+        </template>
+        <template v-else>
+          <button class="sp__btn" @click="emit('save-summary')">Save summary</button>
+          <button class="sp__btn sp__btn--ghost" @click="copySummary">{{ copied ? 'Copied' : 'Copy summary' }}</button>
+        </template>
         <button class="sp__btn sp__btn--ghost" @click="emit('generate')">Regenerate</button>
         <button class="sp__btn sp__btn--ghost" @click="emit('clear')">Clear</button>
       </div>
       <p class="sp__note">
-        AI-generated from the transcript · {{ summary.model ?? summary.provider }}. Not a verbatim quote.
+        AI-generated from the video · {{ summary.model ?? summary.provider }}. Not a verbatim quote.
       </p>
     </template>
 
@@ -103,9 +152,17 @@ function delay(i: number) {
           <path d="M8 2 9.6 6.4 14 8 9.6 9.6 8 14 6.4 9.6 2 8 6.4 6.4Z" />
         </svg>
       </span>
-      <strong>Turn this video into an outline</strong>
-      <p>BrainCache groups the transcript into topics and timestamped key points. Nothing is generated until you ask.</p>
-      <button class="sp__btn" @click="emit('generate')">Summarize video</button>
+      <strong>{{ mode === 'keypoints' ? 'Generate key points' : 'Generate a summary' }}</strong>
+      <p v-if="mode === 'keypoints'">
+        BrainCache groups the video into topics and timestamped key points. Nothing is generated until you ask.
+      </p>
+      <p v-else>
+        BrainCache summarizes the video into a concise overview and a topic-by-topic explanation. Nothing is
+        generated until you ask.
+      </p>
+      <button class="sp__btn" @click="emit('generate')">
+        {{ mode === 'keypoints' ? 'Generate key points' : 'Generate summary' }}
+      </button>
     </div>
   </div>
 </template>
@@ -241,6 +298,21 @@ function delay(i: number) {
   padding: 6px 0;
   border-bottom: 1px solid var(--border);
   animation: sp-in var(--duration-base) var(--ease-out) both;
+}
+.sp__check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+}
+.sp__check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 .sp__stamp {
   position: relative;
