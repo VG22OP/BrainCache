@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useWorkspace } from '../../stores/workspace'
-import type { ID, PersonalThought } from '../../knowledge/models'
+import type { ID, PersonalThought, ThoughtVersionKind } from '../../knowledge/models'
 
 const props = defineProps<{
   thoughtId?: ID | null
@@ -9,6 +9,10 @@ const props = defineProps<{
   captureId?: ID
   sourceId?: ID
   heading?: string
+  /** Pre-fill a new thought (for example, a saved reflection). */
+  initialText?: string
+  /** Version kind for a new thought; edits always use `edit`. */
+  kind?: ThoughtVersionKind
 }>()
 
 const emit = defineEmits<{ close: []; saved: [thought: PersonalThought] }>()
@@ -18,7 +22,7 @@ const card = ref<HTMLElement | null>(null)
 const textarea = ref<HTMLTextAreaElement | null>(null)
 
 const existing = computed(() => (props.thoughtId ? ws.thoughts.get(props.thoughtId) ?? null : null))
-const draft = ref(existing.value?.text ?? '')
+const draft = ref(existing.value?.text ?? props.initialText ?? '')
 const showHistory = ref(false)
 const versions = computed(() => (existing.value ? ws.versionsForThought(existing.value.id) : []))
 const canSave = computed(
@@ -27,9 +31,9 @@ const canSave = computed(
 
 onMounted(() => nextTick(() => textarea.value?.focus()))
 watch(
-  () => props.thoughtId,
+  () => [props.thoughtId, props.initialText],
   () => {
-    draft.value = existing.value?.text ?? ''
+    draft.value = existing.value?.text ?? props.initialText ?? ''
     showHistory.value = false
   },
 )
@@ -43,6 +47,7 @@ function save() {
         topicId: props.topicId,
         captureId: props.captureId,
         sourceId: props.sourceId,
+        kind: props.kind,
       })
   if (thought) emit('saved', thought)
 }

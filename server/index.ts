@@ -20,6 +20,7 @@ import { describeLibrary, getBlockChildren, getPageContent, listChildPages, list
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
 import { summarizeTranscript, SummaryError } from './ai.js'
 import { analyzeVideo, geminiConfigured } from './gemini.js'
+import { reflectOnVideo, type ReflectionInput } from './reflect.js'
 
 /**
  * Local-only API server. Its one job is to hold the Notion secret and talk to
@@ -193,6 +194,15 @@ app.post('/api/youtube/:videoId/summary', async (c) => {
       untimed: body.untimed,
     }),
   )
+})
+
+// ---------- Reflection ----------
+// The browser sends a bounded set of the user's own captures and thoughts.
+// The server returns one connection and one question; it stores nothing.
+
+app.post('/api/reflect', async (c) => {
+  const body = await c.req.json<ReflectionInput>()
+  return c.json(await reflectOnVideo(body))
 })
 
 await loadToken()

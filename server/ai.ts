@@ -122,7 +122,14 @@ interface RawSummary {
   topics?: unknown
 }
 
-async function callModel(messages: Array<{ role: string; content: string }>): Promise<RawSummary> {
+/**
+ * Shared JSON-mode chat call for the local AI features. The key stays on the
+ * server; callers validate the parsed object themselves.
+ */
+export async function callJsonModel(
+  messages: Array<{ role: string; content: string }>,
+  opts: { temperature?: number } = {},
+): Promise<unknown> {
   const { baseUrl, apiKey, model } = config()
   let res: Response
   try {
@@ -131,7 +138,7 @@ async function callModel(messages: Array<{ role: string; content: string }>): Pr
       headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model,
-        temperature: 0.2,
+        temperature: opts.temperature ?? 0.2,
         response_format: { type: 'json_object' },
         messages,
       }),
@@ -144,7 +151,7 @@ async function callModel(messages: Array<{ role: string; content: string }>): Pr
     const detail = await res.text().catch(() => '')
     throw new SummaryError(
       `The AI provider returned ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
-      res.status === 401 || res.status === 403 ? 502 : 502,
+      502,
       'ai_failed',
     )
   }
@@ -154,10 +161,14 @@ async function callModel(messages: Array<{ role: string; content: string }>): Pr
   const content = body?.choices?.[0]?.message?.content
   if (!content) throw new SummaryError('The AI provider returned an empty response.', 502, 'ai_empty')
   try {
-    return JSON.parse(content) as RawSummary
+    return JSON.parse(content) as unknown
   } catch {
     throw new SummaryError('The AI provider did not return valid JSON.', 502, 'ai_invalid_json')
   }
+}
+
+async function callModel(messages: Array<{ role: string; content: string }>): Promise<RawSummary> {
+  return (await callJsonModel(messages, { temperature: 0.2 })) as RawSummary
 }
 
 function validate(raw: RawSummary, segments: TranscriptSegment[]): { overview: string; topics: SummaryTopic[] } {

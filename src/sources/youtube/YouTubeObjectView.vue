@@ -267,11 +267,11 @@ async function onImport(text: string) {
 
 // ---------- Research tabs ----------
 type TabId = 'transcript' | 'keypoints' | 'summary' | 'reflect'
-const tabs: Array<{ id: TabId; label: string; future?: boolean }> = [
+const tabs: Array<{ id: TabId; label: string }> = [
   { id: 'transcript', label: 'Transcript' },
   { id: 'keypoints', label: 'Key Points' },
   { id: 'summary', label: 'Summary' },
-  { id: 'reflect', label: 'Reflect', future: true },
+  { id: 'reflect', label: 'Reflect' },
 ]
 const tab = ref<TabId>('transcript')
 
@@ -598,7 +598,6 @@ onBeforeUnmount(() => {
           @click="tab = t.id"
         >
           {{ t.label }}
-          <span v-if="t.future" class="yt__future">Future</span>
         </button>
       </div>
       <Transition name="yt-tab" mode="out-in">
@@ -668,6 +667,7 @@ onBeforeUnmount(() => {
           :captures="captures"
           :video-id="videoId"
           :title="title"
+          :source-id="sourceId"
         />
       </Transition>
     </aside>
@@ -875,16 +875,6 @@ onBeforeUnmount(() => {
 .yt__tabs button.on {
   background: var(--accent-soft);
   color: var(--accent);
-}
-.yt__future {
-  margin-left: 4px;
-  padding: 1px 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-micro);
-  color: var(--text-3);
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .yt--full {
   flex-direction: row;
