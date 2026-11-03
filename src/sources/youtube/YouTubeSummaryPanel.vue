@@ -28,6 +28,11 @@ const isExtractive = computed(
   () => props.summary?.analysisSource === 'extractive' || props.summary?.provider === 'extractive',
 )
 
+/** Video analysis via Gemini: AI-generated, with AI-estimated timestamps. */
+const isGemini = computed(
+  () => props.summary?.analysisSource === 'gemini' || props.summary?.provider === 'gemini',
+)
+
 const selectedPoints = computed(() => {
   const s = props.summary
   if (!s) return []
@@ -37,9 +42,11 @@ const selectedPoints = computed(() => {
 const summaryText = computed(() => {
   const s = props.summary
   if (!s) return ''
+  const stamp = (k: YouTubeSummaryKeyPoint) => `${isGemini.value ? '≈ ' : ''}${formatTime(k.startTime)}`
   return [
+    isGemini.value ? 'AI-generated insight (from the video via Gemini; not a verbatim transcript)' : '',
     s.overview,
-    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${formatTime(k.startTime)} — ${k.text}`)]),
+    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${stamp(k)} — ${k.text}`)]),
   ]
     .filter(Boolean)
     .join('\n')
@@ -100,6 +107,14 @@ function delay(i: number) {
         <code>BRAINCACHE_AI_MODEL</code> in <code>.env</code> for a synthesized summary.
       </div>
 
+      <div v-if="isGemini" class="sp__ailabel" role="note">
+        <strong>AI-generated insight</strong>
+        <span>
+          Generated from the video by Gemini ({{ summary?.model ?? 'gemini' }}). Not a verbatim
+          transcript — timestamps are approximate.
+        </span>
+      </div>
+
       <p v-if="summary.overview" class="sp__overview">{{ summary.overview }}</p>
 
       <section
@@ -120,11 +135,20 @@ function delay(i: number) {
             </label>
             <button
               class="sp__stamp"
-              :title="`Seek to ${formatTime(kp.startTime)}`"
-              :aria-label="`Seek to ${formatTime(kp.startTime)}`"
+              :class="{ 'sp__stamp--approx': isGemini }"
+              :title="
+                isGemini
+                  ? `Approximate timestamp (AI-estimated) — seek to ${formatTime(kp.startTime)}`
+                  : `Seek to ${formatTime(kp.startTime)}`
+              "
+              :aria-label="
+                isGemini
+                  ? `Approximate timestamp (AI-estimated) — seek to ${formatTime(kp.startTime)}`
+                  : `Seek to ${formatTime(kp.startTime)}`
+              "
               @click="emit('seek', kp.startTime)"
             >
-              {{ formatTime(kp.startTime) }}
+              {{ isGemini ? '≈ ' : '' }}{{ formatTime(kp.startTime) }}
             </button>
             <span class="sp__point">{{ kp.text }}</span>
             <button
@@ -156,8 +180,12 @@ function delay(i: number) {
           Extracted from the transcript · {{ summary.provider }}. Sentences may be shortened; not
           AI-generated.
         </template>
+        <template v-else-if="isGemini">
+          AI-generated insight · Gemini ({{ summary.model ?? summary.provider }}) analyzed the video
+          directly. Not a verbatim transcript; timestamps are approximate.
+        </template>
         <template v-else>
-          AI-generated from the video · {{ summary.model ?? summary.provider }}. Not a verbatim
+          AI-generated from the transcript · {{ summary.model ?? summary.provider }}. Not a verbatim
           quote.
         </template>
       </p>
@@ -294,6 +322,27 @@ function delay(i: number) {
   border-radius: 3px;
   background: var(--hover);
   font-size: 0.95em;
+}
+.sp__ailabel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-medium);
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.sp__ailabel strong {
+  color: var(--accent);
+  font-weight: 650;
+}
+.sp__stamp--approx {
+  font-style: italic;
 }
 .sp__overview {
   margin: 0 0 var(--space-4);

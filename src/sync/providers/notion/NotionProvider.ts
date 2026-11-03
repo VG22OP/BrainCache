@@ -117,6 +117,7 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
                 videoUrl: video.untimed ? undefined : youtubeWatchUrl(video.videoId, video.startTime),
                 sourceUrl: ytSource?.url,
                 contentType: ytSource?.contentType ?? 'Video',
+                ...(video.aiTranscript ? { aiTranscript: true } : {}),
                 ...(opts.topics?.length ? { topics: opts.topics } : {}),
               }
             : {}),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   newId,
   type Capture,
@@ -7,18 +7,28 @@ import {
   type YouTubeLocator,
   type YouTubeObject,
   type YouTubeSummary,
+  type YouTubeSummaryKeyPoint,
   type YouTubeTranscript,
 } from '../../knowledge/models'
 import { useWorkspace } from '../../stores/workspace'
 import { useNotesMode } from '../../capture/notesMode'
 import { saveCapture } from '../../capture/captureEngine'
 import type { CaptureAdapter } from '../../capture/types'
-import { loadTranscript, saveManualTranscript } from './transcript'
+import {
+  aiTranscriptProvider,
+  allowAiTranscriptRetry,
+  loadTranscript,
+  saveAiTranscript,
+  saveManualTranscript,
+  shouldAttemptAiTranscript,
+  type ImportFormat,
+} from './transcript'
 import { cleanTranscript } from './cleanTranscript'
 import { resolveSelection, type DomPosition, type YtPosition } from './selection'
 import { momentParagraph } from './playback'
 import { deleteSummary, generateSummary, getCachedSummary, isSummaryStale } from './summary'
 import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
+import { createPlayerHost, removePlayerHost } from './playerPortal'
 import { formatTime, youtubeWatchUrl } from './url'
 import YouTubeTranscriptPanel from './YouTubeTranscriptPanel.vue'
 import YouTubeSummaryPanel from './YouTubeSummaryPanel.vue'
@@ -42,8 +52,12 @@ const videoUrl = computed(() =>
 )
 
 // ---------- Player ----------
-const playerHost = ref<HTMLElement | null>(null)
-const playerKey = ref(0)
+// The player iframe lives in the portal layer, outside the transformed canvas
+// world (see playerPortal.ts). This element only marks where it belongs: the
+// portal reads its rect every frame and positions the host on top of it.
+const playerStage = ref<HTMLElement | null>(null)
+let playerHost: HTMLElement | null = null
+let playerGeneration = 0
 const player = shallowRef<YTPlayer | null>(null)
 const ready = ref(false)
 const playerError = ref<string | null>(null)
@@ -98,13 +112,26 @@ function playerErrorMessage(code: number) {
   }
 }
 
+/** A fresh slot in the portal layer; the old host, if any, is dropped. */
+function mountPlayerHost() {
+  playerGeneration++
+  playerHost = playerStage.value ? createPlayerHost(props.object.id, playerStage.value) : null
+  return playerHost
+}
+
 async function createPlayer() {
-  if (!playerHost.value || !videoId.value) return
+  // The API replaces whatever element it mounts into, so it gets a sacrificial
+  // wrapper inside the tracked host slot; the slot itself is never moved.
+  const host = playerHost
+  const generation = playerGeneration
+  if (!host || !videoId.value) return
   playerError.value = null
   try {
     yt = await loadYouTubeApi()
-    if (!playerHost.value) return
-    player.value = new yt.Player(playerHost.value, {
+    if (generation !== playerGeneration) return // a newer player took over
+    const mountTarget = document.createElement('div')
+    host.appendChild(mountTarget)
+    player.value = new yt.Player(mountTarget, {
       videoId: videoId.value,
       playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
       events: {
@@ -144,6 +171,14 @@ const transcriptLoading = ref(false)
 const transcriptError = ref<string | null>(null)
 const viewMode = ref<'clean' | 'raw'>('clean')
 const language = ref<string | undefined>(undefined)
+
+// ---------- Automatic AI transcript fallback ----------
+// When captions are blocked or absent, Gemini generates a timestamped
+// transcript automatically (at most once per browser session); manual import
+// stays available as the fallback. The stored row is marked `ai` so the UI
+// labels it a model transcription, not verbatim captions.
+const aiTranscriptLoading = ref(false)
+const aiTranscriptError = ref<string | null>(null)
 
 const cleanParagraphs = computed(() =>
   transcript.value?.status === 'ok' ? cleanTranscript(transcript.value.segments) : [],
@@ -204,8 +239,13 @@ const activeSegmentIds = computed(() => {
 
 const transcriptStatus = computed(() => {
   if (transcriptLoading.value) return { cls: 'loading', label: 'Loading transcript' }
+  if (aiTranscriptLoading.value) return { cls: 'loading', label: 'Generating transcript with Gemini' }
   if (transcript.value?.status === 'ok') {
-    return { cls: 'ok', label: `${transcript.value.segments.length} transcript segments` }
+    const label =
+      transcript.value.source === 'ai'
+        ? `AI-generated transcript · ${transcript.value.segments.length} segments`
+        : `${transcript.value.segments.length} transcript segments`
+    return { cls: 'ok', label }
   }
   if (transcriptError.value) return { cls: 'error', label: 'Transcript unavailable' }
   return { cls: 'idle', label: 'Transcript not loaded' }
@@ -226,8 +266,15 @@ async function loadTranscriptData(refresh = false) {
         thumbnailUrl: t.thumbnailUrl,
       })
     }
-    if (t.status !== 'ok') transcriptError.value = t.error ?? 'Transcript unavailable.'
-    else applyReveal(notes.reveal)
+    if (t.status !== 'ok') {
+      transcriptError.value = t.error ?? 'Transcript unavailable.'
+      // Captions are gone (blocked or absent): generate a transcript with
+      // Gemini automatically, at most once per session. Manual import stays
+      // available as the fallback if generation fails.
+      if (t.status === 'blocked' || t.status === 'no_captions') void attemptAiTranscript()
+    } else {
+      applyReveal(notes.reveal)
+    }
     const cached = await getCachedSummary(videoId.value)
     if (cached) {
       summary.value = cached
@@ -240,6 +287,45 @@ async function loadTranscriptData(refresh = false) {
   }
 }
 
+/**
+ * Generate a transcript with Gemini and store it. Called automatically when
+ * captions are blocked or absent; the once-per-session guard lives in
+ * `shouldAttemptAiTranscript`, and `force` (the Retry button) re-allows it.
+ */
+async function attemptAiTranscript(force = false) {
+  if (!videoId.value || aiTranscriptLoading.value) return
+  if (force) allowAiTranscriptRetry(videoId.value)
+  if (!shouldAttemptAiTranscript(videoId.value)) return
+  aiTranscriptLoading.value = true
+  aiTranscriptError.value = null
+  try {
+    const res = await aiTranscriptProvider.generate(videoId.value, {
+      url: videoUrl.value,
+      title: title.value === 'YouTube' ? undefined : title.value,
+      duration: duration.value || sourceDuration.value || undefined,
+    })
+    const t = await saveAiTranscript(videoId.value, res.segments)
+    transcript.value = t
+    transcriptError.value = null
+    const cached = await getCachedSummary(videoId.value)
+    if (cached) {
+      summary.value = cached
+      summaryStale.value = isSummaryStale(cached, t.hash)
+    }
+  } catch (e) {
+    aiTranscriptError.value = e instanceof Error ? e.message : 'Gemini could not generate a transcript.'
+  } finally {
+    aiTranscriptLoading.value = false
+  }
+}
+
+/** Retry re-runs the automatic chain: captions first, then Gemini. */
+async function retryTranscript() {
+  aiTranscriptError.value = null
+  if (videoId.value) allowAiTranscriptRetry(videoId.value)
+  await loadTranscriptData(true)
+}
+
 async function onLanguage(code: string) {
   language.value = code
   await loadTranscriptData(true)
@@ -247,19 +333,21 @@ async function onLanguage(code: string) {
 
 // ---------- Import ----------
 const importOpen = ref(false)
+const importMode = ref<'paste' | 'file'>('paste')
 const importError = ref<string | null>(null)
 const importing = ref(false)
 
-function openImport() {
+function openImport(mode: 'paste' | 'file' = 'paste') {
+  importMode.value = mode
   importOpen.value = true
   importError.value = null
 }
 
-async function onImport(text: string) {
+async function onImport(text: string, format?: ImportFormat) {
   importing.value = true
   importError.value = null
   try {
-    const t = await saveManualTranscript(videoId.value, text, language.value)
+    const t = await saveManualTranscript(videoId.value, text, language.value, format)
     transcript.value = t
     transcriptError.value = null
     importOpen.value = false
@@ -335,9 +423,14 @@ async function clearSummary() {
 }
 
 function summaryText(s: YouTubeSummary): string {
+  // A saved Gemini summary keeps its provenance label so the capture is never
+  // mistaken for a verbatim transcript, wherever it is displayed later.
+  const gemini = s.analysisSource === 'gemini' || s.provider === 'gemini'
+  const stamp = (k: YouTubeSummaryKeyPoint) => `${gemini ? '≈ ' : ''}${formatTime(k.startTime)}`
   return [
+    gemini ? 'AI-generated insight (from the video via Gemini; not a verbatim transcript):' : '',
     s.overview,
-    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${formatTime(k.startTime)} — ${k.text}`)]),
+    ...s.topics.flatMap((t) => [t.title, ...t.keyPoints.map((k) => `• ${stamp(k)} — ${k.text}`)]),
   ]
     .filter(Boolean)
     .join('\n')
@@ -455,6 +548,7 @@ async function storeMoment() {
         startTime: paragraph.startTime,
         endTime: paragraph.endTime,
         segmentIds: paragraph.segmentIds,
+        ...(transcript.value?.source === 'ai' ? { aiTranscript: true } : {}),
         ...(first >= 0 ? { startSegment: first } : {}),
         ...(last >= 0 ? { endSegment: last } : {}),
       },
@@ -578,6 +672,7 @@ function buildLocator(ids: string[], startTime: number, endTime: number): YouTub
     endTime,
     segmentIds: ids,
     ...(transcript.value?.untimed ? { untimed: true } : {}),
+    ...(transcript.value?.source === 'ai' ? { aiTranscript: true } : {}),
     ...(first >= 0 ? { startSegment: first } : {}),
     ...(last >= 0 ? { endSegment: last } : {}),
   }
@@ -626,26 +721,27 @@ watch(
     }
   },
 )
-watch(videoId, async () => {
+watch(videoId, () => {
   destroyPlayer()
-  playerKey.value++
+  mountPlayerHost()
   transcript.value = null
   summary.value = null
   summaryStale.value = false
   summaryError.value = null
-  await nextTick()
   void createPlayer()
   void loadTranscriptData()
 })
 watch(transcript, () => applyReveal(notes.reveal))
 
 onMounted(() => {
+  mountPlayerHost()
   void createPlayer()
   void loadTranscriptData()
 })
 onBeforeUnmount(() => {
   clearTimeout(momentTimer)
   destroyPlayer()
+  removePlayerHost(props.object.id)
 })
 </script>
 
@@ -653,8 +749,7 @@ onBeforeUnmount(() => {
   <div class="yt" :class="{ 'yt--full': fullscreen, 'yt--notes': notes.enabled }">
     <div class="yt__main">
       <div class="yt__stage">
-        <div class="yt__player">
-          <div :key="playerKey" ref="playerHost" class="yt__player-host" />
+        <div ref="playerStage" class="yt__player">
           <div v-if="playerError" class="yt__player-error">{{ playerError }}</div>
         </div>
       </div>
@@ -731,6 +826,8 @@ onBeforeUnmount(() => {
           :transcript="transcript"
           :loading="transcriptLoading"
           :error="transcriptError"
+          :ai-loading="aiTranscriptLoading"
+          :ai-error="aiTranscriptError"
           :view-mode="viewMode"
           :clean-paragraphs="cleanParagraphs"
           :captured-segment-ids="capturedSegmentIds"
@@ -742,8 +839,10 @@ onBeforeUnmount(() => {
           :notes-enabled="notes.enabled"
           @update:view-mode="viewMode = $event"
           @language="onLanguage"
-          @retry="loadTranscriptData(true)"
+          @retry="retryTranscript"
           @import="openImport"
+          @paste="openImport('paste')"
+          @import-file="openImport('file')"
           @seek="seek"
           @point="onPoint"
           @selection="saveSelection"
@@ -797,6 +896,7 @@ onBeforeUnmount(() => {
 
     <YouTubeImportDialog
       v-if="importOpen"
+      :mode="importMode"
       :error="importError"
       :importing="importing"
       @close="importOpen = false"
@@ -833,13 +933,14 @@ onBeforeUnmount(() => {
   background: #000;
   overflow: hidden;
 }
-.yt__player-host,
-.yt__player :deep(iframe) {
+/* The player itself lives in the portal layer and covers this element; when
+   the host is hidden (window covered, scan-in, drag suspension), a quiet wash
+   keeps the video area from reading as a dead black box. */
+.yt__player.yt-player-away::after {
+  content: '';
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
+  background: var(--suspended-bg);
 }
 .yt__player-error {
   position: absolute;

@@ -11,6 +11,7 @@ import { getObjectType } from './canvas/registry'
 import { organize } from './layout/organize'
 import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
 import { findYouTubeObject, isEditableTarget, placeAt, youtubeUrlFromText } from './sources/youtube/paste'
+import { setPortalRoot } from './sources/youtube/playerPortal'
 import KnowledgeSidebar from './ui/knowledge/KnowledgeSidebar.vue'
 import PageReader from './ui/knowledge/PageReader.vue'
 import TopicPage from './ui/knowledge/TopicPage.vue'
@@ -27,8 +28,11 @@ const ready = ref(false)
 const showNotion = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(0)
+/** Transform-free layer where embedded YouTube players live; see playerPortal.ts. */
+const playerPortalEl = ref<HTMLElement | null>(null)
 
 onMounted(async () => {
+  setPortalRoot(playerPortalEl.value)
   try {
     await ws.load()
     if (ws.canvas) view.setCamera(ws.canvas.camera)
@@ -48,6 +52,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('paste', onPaste)
   window.removeEventListener('hashchange', syncRoute)
+  setPortalRoot(null)
 })
 
 // ---------- Routing: #/page/<id> shows the reader; anything else, the canvas ----------
@@ -300,6 +305,8 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
         <button @click="fileInput?.click()">Open a PDF</button>
       </div>
     </CanvasView>
+
+    <div ref="playerPortalEl" class="player-portal" />
 
     <Toolbar
       v-show="!lib.openPageId && !openTopicId"

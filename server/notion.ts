@@ -37,6 +37,8 @@ export interface CaptureDTO {
   topics?: string[]
   /** Imported transcript had no timestamps; do not show a time. */
   untimed?: boolean
+  /** Passage of a Gemini-generated transcript, not verbatim captions. */
+  aiTranscript?: boolean
   /** `ai_key_point` marks generated content so it is never shown as a quote. */
   captureKind?: string
   /** `moment` or `selection`; moments are labelled in Notion. */
@@ -270,6 +272,15 @@ function captureBullet(c: CaptureDTO) {
   if (c.page != null) {
     rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
   }
+  if (c.aiTranscript) {
+    // AI transcripts are labelled so a saved passage is never mistaken for
+    // verbatim captions; its timestamps are approximate.
+    rich.push({
+      type: 'text',
+      text: { content: '  — AI-generated transcript' },
+      annotations: { italic: true, color: 'gray' },
+    })
+  }
   if (c.untimed) {
     rich.push({ type: 'text', text: { content: '  — no timestamp' }, annotations: { italic: true, color: 'gray' } })
   } else if (c.timestamp != null) {
@@ -454,6 +465,16 @@ function copyableBlock(block: Record<string, unknown>): Record<string, unknown> 
     }))
   if (!appendable.length) return null
   return { object: 'block', type, [type]: { rich_text: appendable } }
+}
+
+function blockText(block: Record<string, unknown>): string {
+  const type = block.type as string
+  const payload = block[type] as
+    | { rich_text?: Array<{ plain_text?: string; text?: { content?: string } }> }
+    | undefined
+  return (payload?.rich_text ?? [])
+    .map((r) => r.plain_text ?? r.text?.content ?? '')
+    .join('')
 }
 
 /**

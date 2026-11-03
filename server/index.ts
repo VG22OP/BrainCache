@@ -22,7 +22,7 @@ import {
 import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
 import { summarizeTranscript, SummaryError, summaryConfigured } from './ai.js'
-import { analyzeVideo, geminiConfigured } from './gemini.js'
+import { analyzeVideo, generateAiTranscript, geminiConfigured } from './gemini.js'
 import { extractiveSummary, type ExtractiveParagraph } from './extractive.js'
 import { reflectOnVideo, type ReflectionInput } from './reflect.js'
 
@@ -185,6 +185,24 @@ app.post('/api/notion/migrate/youtube', async (c) => {
 
 app.get('/api/youtube/:videoId', async (c) => {
   return c.json(await fetchYouTubeInfo(c.req.param('videoId'), { language: c.req.query('lang') || undefined }))
+})
+
+// Generate a timestamped transcript with Gemini, for videos whose original
+// captions are blocked or absent. The client calls this automatically after a
+// blocked/no_captions result; manual import remains the fallback. Without a
+// Gemini key this answers 503 gemini_not_configured and the client shows the
+// manual fallback instead.
+app.post('/api/youtube/:videoId/transcript', async (c) => {
+  const body = await c.req.json<{ url?: string; title?: string; duration?: number }>()
+  const videoId = c.req.param('videoId')
+  return c.json(
+    await generateAiTranscript({
+      videoId,
+      url: body.url ?? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+      title: body.title,
+      duration: body.duration,
+    }),
+  )
 })
 
 app.post('/api/youtube/:videoId/summary', async (c) => {

@@ -196,3 +196,31 @@ button:disabled {
 .textLayer br::selection {
   background: transparent;
 }
+
+/* ---------- YouTube player portal ----------
+   Transform-free layer for embedded players. A cross-origin iframe inside the
+   transformed canvas world gets remapped pointer coordinates in Chromium, so
+   its hover UI never reacts; the players live here instead, positioned over
+   their windows every frame. See src/sources/youtube/playerPortal.ts. */
+.player-portal {
+  position: absolute;
+  inset: 0;
+  /* No z-index: hosts must stack against the toolbar and the raised maximized
+     viewport directly. The layer itself never takes pointer events. */
+  pointer-events: none;
+}
+.player-portal__host {
+  position: fixed; /* viewport coordinates, unaffected by the canvas camera */
+  overflow: hidden;
+  /* Corner radius is set per frame by the portal sync: only the corners that
+     meet the window's own rounded corners are rounded. */
+  background: #000;
+  pointer-events: auto;
+}
+.player-portal__host iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
