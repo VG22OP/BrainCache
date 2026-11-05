@@ -23,6 +23,10 @@ const props = defineProps<{
   anchor: PdfPosition | null
   /** Show delete buttons on saved highlights (Notes Mode). */
   deletable: boolean
+  /** Render the visible region sharply when the page bitmap hits its memory cap. */
+  detail: boolean
+  /** Bumped by the viewer once scrolling or layout settles. */
+  viewTick: number
 }>()
 
 const emit = defineEmits<{
@@ -92,6 +96,16 @@ watch(
   },
 )
 
+/** Bitmap pixels per layout px needed to look sharp on this screen. */
+function sharpScale() {
+  return (window.devicePixelRatio || 1) * Math.max(0.5, props.renderZoom)
+}
+
+/** Largest bitmap scale for an area of this size that stays under the memory cap. */
+function cappedScale(width: number, height: number) {
+  return Math.sqrt(MAX_CANVAS_PIXELS / (width * height))
+}
+
 async function renderCanvas() {
   const gen = ++canvasGeneration
   let started: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null
@@ -105,9 +119,7 @@ async function renderCanvas() {
 
     const viewport = page.getViewport({ scale: props.renderScale })
     // Bitmap resolution follows the settled zoom so text stays crisp, capped by memory.
-    let outputScale = (window.devicePixelRatio || 1) * Math.max(0.5, props.renderZoom)
-    const maxScale = Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height))
-    outputScale = Math.min(outputScale, maxScale)
+    const outputScale = Math.min(sharpScale(), cappedScale(viewport.width, viewport.height))
     const key = `${props.renderScale}:${outputScale.toFixed(3)}`
     if (key === renderedCanvasKey) return
 
@@ -195,7 +207,125 @@ async function renderText() {
   }
 }
 
+// ---------- High-zoom detail ----------
+// A whole page at high zoom can't fit under the memory cap, so its bitmap goes
+// soft. A second canvas then renders only the visible region at full sharpness.
+// Its size depends on the window, not the zoom. It's placed in page percentages,
+// so it stays aligned while scrolling and zooming until the next render.
+const DETAIL_MARGIN = 0.25 // extra around the view, so small scrolls stay sharp
+
+const detailHost = ref<HTMLElement | null>(null)
+type Region = { x0: number; y0: number; x1: number; y1: number; renderScale: number }
+type RenderTask = ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']>
+let detailTask: RenderTask | null = null
+let detailGeneration = 0
+/** What's on screen, and what's being rendered to replace it. */
+let shownRegion: Region | null = null
+let pendingRegion: Region | null = null
+
+function clearDetail() {
+  detailGeneration++
+  detailTask?.cancel()
+  detailTask = null
+  shownRegion = null
+  pendingRegion = null
+  detailHost.value?.replaceChildren()
+}
+
+function covers(r: Region | null, x0: number, y0: number, x1: number, y1: number) {
+  return !!r && r.renderScale === props.renderScale && r.x0 <= x0 && r.y0 <= y0 && r.x1 >= x1 && r.y1 >= y1
+}
+
+async function renderDetail() {
+  const el = pageEl.value
+  const scroller = el?.closest('.pdf__scroller')
+  const width = props.size.width * props.renderScale
+  const height = props.size.height * props.renderScale
+  // The page bitmap is already sharp at this zoom: nothing to add.
+  if (!props.detail || !props.active || !el || !scroller || cappedScale(width, height) >= sharpScale() * 0.98) {
+    clearDetail()
+    return
+  }
+
+  // The visible part of the page, as fractions of the page.
+  const p = el.getBoundingClientRect()
+  const s = scroller.getBoundingClientRect()
+  const vx0 = (Math.max(p.left, s.left) - p.left) / p.width
+  const vy0 = (Math.max(p.top, s.top) - p.top) / p.height
+  const vx1 = (Math.min(p.right, s.left + scroller.clientWidth) - p.left) / p.width
+  const vy1 = (Math.min(p.bottom, s.top + scroller.clientHeight) - p.top) / p.height
+  if (vx1 <= vx0 || vy1 <= vy0) {
+    clearDetail()
+    return
+  }
+  if (covers(shownRegion, vx0, vy0, vx1, vy1) || covers(pendingRegion, vx0, vy0, vx1, vy1)) return
+
+  const expand = (margin: number) => {
+    const mx = (vx1 - vx0) * margin
+    const my = (vy1 - vy0) * margin
+    return { x0: Math.max(0, vx0 - mx), y0: Math.max(0, vy0 - my), x1: Math.min(1, vx1 + mx), y1: Math.min(1, vy1 + my) }
+  }
+  // Drop the margin before giving up sharpness on a very large window.
+  let f = expand(DETAIL_MARGIN)
+  if ((f.x1 - f.x0) * width * (f.y1 - f.y0) * height * sharpScale() ** 2 > MAX_CANVAS_PIXELS) f = expand(0)
+  const ds = Math.min(sharpScale(), cappedScale((f.x1 - f.x0) * width, (f.y1 - f.y0) * height))
+
+  // Whole device pixels, so the region's edges land exactly on the bitmap grid.
+  const left = Math.floor(f.x0 * width * ds)
+  const top = Math.floor(f.y0 * height * ds)
+  const right = Math.ceil(f.x1 * width * ds)
+  const bottom = Math.ceil(f.y1 * height * ds)
+
+  const gen = ++detailGeneration
+  detailTask?.cancel()
+  detailTask = null
+  const region: Region = {
+    x0: left / (width * ds),
+    y0: top / (height * ds),
+    x1: right / (width * ds),
+    y1: bottom / (height * ds),
+    renderScale: props.renderScale,
+  }
+  pendingRegion = region
+  let started: RenderTask | null = null
+  try {
+    const page = await props.doc.getPage(props.pageNumber)
+    if (gen !== detailGeneration) return
+    const canvas = document.createElement('canvas')
+    canvas.width = right - left
+    canvas.height = bottom - top
+    canvas.style.left = `${region.x0 * 100}%`
+    canvas.style.top = `${region.y0 * 100}%`
+    canvas.style.width = `${(region.x1 - region.x0) * 100}%`
+    canvas.style.height = `${(region.y1 - region.y0) * 100}%`
+    started = page.render({
+      canvas,
+      viewport: page.getViewport({ scale: props.renderScale }),
+      transform: [ds, 0, 0, ds, -left, -top],
+    })
+    detailTask = started
+    await started.promise
+    if (gen !== detailGeneration || !detailHost.value) return
+    detailTask = null
+    pendingRegion = null
+    shownRegion = region
+    detailHost.value.replaceChildren(canvas)
+  } catch (e) {
+    if (detailTask === started) detailTask = null
+    if (pendingRegion === region) pendingRegion = null
+    // The soft page bitmap is still showing, so a failure here isn't fatal.
+    if (!(e instanceof Error && e.name === 'RenderingCancelledException')) console.warn('Could not render page detail', e)
+  }
+}
+
+watch(
+  () => [props.detail, props.active, props.renderScale, props.renderZoom, props.viewTick] as const,
+  () => void renderDetail(),
+  { flush: 'post' },
+)
+
 function teardown() {
+  clearDetail()
   canvasGeneration++
   textGeneration++
   canvasTask?.cancel()
@@ -273,6 +403,7 @@ const deleteStyle = (r: NormRect) => ({
     @pointerleave="onPointerLeave"
   >
     <div ref="canvasHost" class="pdf-page__canvas" />
+    <div ref="detailHost" class="pdf-page__detail" />
     <div class="pdf-page__marks">
       <div v-for="(h, i) in highlights" :key="'h' + i" class="mark mark--saved" :style="pct(h.rect)" />
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
@@ -312,6 +443,15 @@ const deleteStyle = (r: NormRect) => ({
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.pdf-page__detail {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+.pdf-page__detail :deep(canvas) {
+  position: absolute; /* placed by renderDetail, in page percentages */
 }
 .pdf-page__text {
   position: absolute;

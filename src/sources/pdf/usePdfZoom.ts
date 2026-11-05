@@ -7,6 +7,9 @@ export const MAX_PDF_ZOOM = 8
 /** Zoom levels the +/- controls step through. */
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8]
 
+/** A +/- click always changes the zoom by at least this factor. */
+const MIN_STEP_RATIO = 1.04
+
 /** How long the live zoom must be still before the canvas bitmap is rerendered. */
 const SETTLE_MS = 160
 
@@ -72,14 +75,16 @@ export function usePdfZoom(opts: PdfZoomOptions) {
     else settleNow()
   }
 
+  // Skip a step that's barely different: from a 203% fit width, "out" must go
+  // to 175%, not 200%, or the click looks like it did nothing.
   function zoomIn() {
     const z = effectiveZoom.value
-    setZoom(ZOOM_STEPS.find((s) => s > z + 0.001) ?? MAX_PDF_ZOOM)
+    setZoom(ZOOM_STEPS.find((s) => s > z * MIN_STEP_RATIO) ?? MAX_PDF_ZOOM)
   }
 
   function zoomOut() {
     const z = effectiveZoom.value
-    setZoom([...ZOOM_STEPS].reverse().find((s) => s < z - 0.001) ?? MIN_PDF_ZOOM)
+    setZoom([...ZOOM_STEPS].reverse().find((s) => s < z / MIN_STEP_RATIO) ?? MIN_PDF_ZOOM)
   }
 
   function reset() {

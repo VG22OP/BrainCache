@@ -65,21 +65,21 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
+  padding: 4px;
+  border-radius: 10px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
 .zoom button {
-  height: 22px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -101,18 +101,18 @@ const emit = defineEmits<{
   cursor: default;
 }
 .zoom__btn {
-  width: 24px;
-  font-size: 16px;
+  width: 32px;
+  font-size: 20px;
   line-height: 1;
 }
 .zoom__pct {
-  min-width: 46px;
+  min-width: 52px;
   padding: 0 6px;
   font-variant-numeric: tabular-nums;
 }
 .zoom__sep {
   width: 1px;
-  height: 14px;
+  height: 18px;
   margin: 0 2px;
   background: var(--border);
 }

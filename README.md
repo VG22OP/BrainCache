@@ -19,6 +19,7 @@ npm run dev        # web on http://localhost:5173, local API on 127.0.0.1:8787
 | Pan | Drag empty canvas, scroll wheel, middle-drag, or Space+drag |
 | Zoom | Ctrl/⌘ + wheel, trackpad pinch, or the toolbar |
 | Move / resize | Drag a window's header / bottom-right corner |
+| Zoom a full-screen PDF | The **− / +** bar at the top right, Ctrl + wheel, Ctrl **+ / − / 0**, or **Fit Width** |
 | Capture | **N** (or Notes Mode), click passage start, **Shift-click** its end |
 | Store a moment | In a maximized YouTube window, press **Store moment** |
 | Save a selection | Select transcript text, then **Save selection** |

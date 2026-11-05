@@ -128,6 +128,7 @@ watch(
     restoreAnchor(layoutAnchor)
     layoutAnchor = null
     pendingAnchorPoint = null
+    scheduleViewTick()
   },
   { flush: 'post' },
 )
@@ -166,10 +167,13 @@ function fitWidth() {
   applyZoom(() => zoom.fitWidth(currentPage.value))
 }
 
+// On the window, not the scroller: Ctrl+wheel over the header or the controls
+// must zoom the PDF too, or the browser would zoom the whole app instead.
 function onWheel(e: WheelEvent) {
-  if (!props.fullscreen || !doc.value || !(e.ctrlKey || e.metaKey)) return
+  if (!props.fullscreen || !(e.ctrlKey || e.metaKey)) return
   e.preventDefault()
   e.stopPropagation()
+  if (!doc.value) return
   const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025))
   if (!wheelRaf) {
     wheelBase = effectiveZoom.value
@@ -210,22 +214,15 @@ function onZoomKey(e: KeyboardEvent) {
 }
 
 watch(
-  scroller,
-  (el, old) => {
-    old?.removeEventListener('wheel', onWheel)
-    el?.addEventListener('wheel', onWheel, { passive: false })
-  },
-  { immediate: true },
-)
-
-watch(
   () => props.fullscreen,
   (on) => {
     if (on) {
       zoom.onFullscreenEnter(currentPage.value)
       window.addEventListener('keydown', onZoomKey)
+      window.addEventListener('wheel', onWheel, { passive: false })
     } else {
       window.removeEventListener('keydown', onZoomKey)
+      window.removeEventListener('wheel', onWheel)
     }
   },
   { immediate: true },
@@ -266,9 +263,10 @@ onMounted(load)
 onBeforeUnmount(() => {
   io?.disconnect()
   cancelAnimationFrame(scrollRaf)
+  clearTimeout(viewTimer)
   if (wheelRaf) cancelAnimationFrame(wheelRaf)
   window.removeEventListener('keydown', onZoomKey)
-  scroller.value?.removeEventListener('wheel', onWheel)
+  window.removeEventListener('wheel', onWheel)
   if (acquired) releaseDocument(acquired)
 })
 
@@ -297,8 +295,17 @@ watch(
   },
 )
 
+// Tells pages the view has settled, so they can sharpen what's now visible.
+const viewTick = ref(0)
+let viewTimer: number | undefined
+function scheduleViewTick() {
+  clearTimeout(viewTimer)
+  if (props.fullscreen) viewTimer = window.setTimeout(() => viewTick.value++, 120)
+}
+
 let scrollRaf = 0
 function onScroll() {
+  scheduleViewTick()
   if (scrollRaf) return
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0
@@ -513,6 +520,8 @@ function onPageKey(e: KeyboardEvent) {
           :flash-rects="flashRectsByPage.get(p) ?? []"
           :anchor="anchorFor(p)"
           :deletable="notes.enabled"
+          :detail="!!fullscreen"
+          :view-tick="viewTick"
           :style="{ marginBottom: `${GAP}px` }"
           @ready="(pg, el, divs) => pageDom.set(pg, { pageEl: el, textDivs: divs })"
           @teardown="(pg) => pageDom.delete(pg)"
