@@ -108,6 +108,10 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
           ...(capture.captureKind ? { captureKind: capture.captureKind } : {}),
           ...(capture.captureMode ? { captureMode: capture.captureMode } : {}),
           ...(capture.transcriptUnavailable ? { transcriptUnavailable: true } : {}),
+          // A processed moment: the point is `text`, the words behind it go nested.
+          ...(capture.captureKind === 'moment' && capture.processing?.status === 'done' && capture.originalText
+            ? { quote: capture.originalText, quoteSource: video?.aiTranscript ? 'ai' : 'captions' }
+            : {}),
           ...(video
             ? {
                 videoTitle: ytSource?.title ?? ytSource?.name,

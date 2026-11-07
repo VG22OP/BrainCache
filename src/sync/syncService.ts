@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { db } from '../knowledge/db'
-import type { ID, ProviderConnection, SyncRecord } from '../knowledge/models'
+import type { Capture, ID, ProviderConnection, SyncRecord } from '../knowledge/models'
 import { ProviderError, type ExternalKnowledgeProvider, type PushResult } from './provider'
 
 export interface PushedEvent {
@@ -16,6 +16,10 @@ const MAX_BACKOFF_MS = 5 * 60_000
 const MAX_AUTO_ATTEMPTS = 8
 
 const providers: ExternalKnowledgeProvider[] = [notionProvider]
+
+function isProcessing(c: Capture | undefined) {
+  return c?.processing?.status === 'pending' || c?.processing?.status === 'running'
+}
 
 export function getProvider(id: string) {
   const p = providers.find((x) => x.id === id)
@@ -97,6 +101,8 @@ class SyncService {
   }
 
   async enqueue(captureId: ID) {
+    // A stored moment syncs once its window is processed; the moment queue enqueues it then.
+    if (isProcessing(await db.captures.get(captureId))) return
     for (const [providerId, conn] of this.state.connections) {
       if (!conn.destination && !conn.destinations?.youtube) continue
       const rec: SyncRecord = {
@@ -237,6 +243,12 @@ class SyncService {
   private async process(rec: SyncRecord) {
     const capture = await db.captures.get(rec.captureId)
     if (!capture) {
+      await db.syncRecords.delete(rec.id)
+      this.state.records.delete(rec.captureId)
+      return
+    }
+    if (isProcessing(capture)) {
+      // Queued before processing started (e.g. by an older build): drop it; the moment queue re-enqueues.
       await db.syncRecords.delete(rec.id)
       this.state.records.delete(rec.captureId)
       return

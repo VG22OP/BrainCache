@@ -23,6 +23,7 @@ import { describeLibrary, getBlockChildren, getPageContent, listChildPages, list
 import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
 import { summarizeTranscript, SummaryError, summaryConfigured } from './ai.js'
 import { analyzeVideo, generateAiTranscript, geminiConfigured } from './gemini.js'
+import { MomentError, processMoment } from './moments.js'
 import { extractiveSummary, type ExtractiveParagraph } from './extractive.js'
 import { reflectOnVideo, type ReflectionInput } from './reflect.js'
 
@@ -69,6 +70,9 @@ app.onError((e, c) => {
   }
   if (e instanceof SummaryError) {
     return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
+  }
+  if (e instanceof MomentError) {
+    return c.json({ error: e.message, code: e.code, retryable: e.retryable, retryAfterMs: e.retryAfterMs }, e.status as 400)
   }
   const err = toSyncError(e)
   if (err.status >= 500) console.error(e)
@@ -203,6 +207,12 @@ app.post('/api/youtube/:videoId/transcript', async (c) => {
       duration: body.duration,
     }),
   )
+})
+
+// Store moment: the point made in the seconds before the tap (see moments.ts).
+app.post('/api/youtube/:videoId/moment', async (c) => {
+  const body = await c.req.json<{ title?: string; start: number; end: number; transcript?: string }>()
+  return c.json(await processMoment({ videoId: c.req.param('videoId'), ...body }))
 })
 
 app.post('/api/youtube/:videoId/summary', async (c) => {

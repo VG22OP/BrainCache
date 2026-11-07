@@ -7,6 +7,7 @@ import { useWorkspace } from './stores/workspace'
 import { useCanvasView } from './canvas/canvasView'
 import { useNotesMode } from './capture/notesMode'
 import { syncService } from './sync/syncService'
+import { momentQueue } from './sources/youtube/momentQueue'
 import { getObjectType } from './canvas/registry'
 import { organize } from './layout/organize'
 import { openPdf, adoptDocument } from './sources/pdf/pdfjs'
@@ -37,6 +38,8 @@ onMounted(async () => {
     await ws.load()
     if (ws.canvas) view.setCamera(ws.canvas.camera)
     await syncService.init()
+    // Resume Store moment processing left over from the last session.
+    momentQueue.init()
     // Cached library renders now; Notion is asked in the background.
     await lib.init()
   } catch (e) {

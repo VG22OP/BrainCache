@@ -45,6 +45,10 @@ export interface CaptureDTO {
   captureMode?: string
   /** A moment saved without a transcript passage. */
   transcriptUnavailable?: boolean
+  /** Processed moment: the words behind the point (`text`), nested under it. */
+  quote?: string
+  /** Where the quote's words come from: real captions, or AI transcription of the clip. */
+  quoteSource?: 'captions' | 'ai'
   createdAt: number
 }
 
@@ -262,6 +266,9 @@ function captureBullet(c: CaptureDTO) {
       text: { content: 'AI summary — ' },
       annotations: { italic: true, color: 'gray' },
     })
+  } else if (c.captureKind === 'moment' && c.quote) {
+    // A processed moment: the point leads; its words follow as a nested bullet.
+    rich.unshift({ type: 'text', text: { content: '💡 ' } })
   } else if (c.captureKind === 'moment') {
     rich.unshift({
       type: 'text',
@@ -272,7 +279,7 @@ function captureBullet(c: CaptureDTO) {
   if (c.page != null) {
     rich.push({ type: 'text', text: { content: `  — p. ${c.page}` }, annotations: { italic: true, color: 'gray' } })
   }
-  if (c.aiTranscript) {
+  if (c.aiTranscript && !(c.captureKind === 'moment' && c.quote)) {
     // AI transcripts are labelled so a saved passage is never mistaken for
     // verbatim captions; its timestamps are approximate.
     rich.push({
@@ -293,7 +300,23 @@ function captureBullet(c: CaptureDTO) {
     const meta = [c.videoTitle, c.channelName].filter(Boolean).join(' · ')
     if (meta) rich.push({ type: 'text', text: { content: ` · ${meta}` }, annotations: { italic: true, color: 'gray' } })
   }
-  return { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: rich } }
+  const quote = c.captureKind === 'moment' ? c.quote?.trim() : undefined
+  if (!quote || quote === c.text.trim()) {
+    return { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: rich } }
+  }
+  const label = c.quoteSource === 'ai' ? 'AI-transcribed from the video' : 'from the captions'
+  const quoteRich: object[] = [
+    ...chunk(`“${quote}”`).map((t) => ({ type: 'text', text: { content: t }, annotations: { italic: true } })),
+    { type: 'text', text: { content: `  — ${label}` }, annotations: { italic: true, color: 'gray' } },
+  ]
+  return {
+    object: 'block',
+    type: 'bulleted_list_item',
+    bulleted_list_item: {
+      rich_text: rich,
+      children: [{ object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: quoteRich } }],
+    },
+  }
 }
 
 /** On a retry the earlier append may have landed without us hearing back; look for the same quote. */

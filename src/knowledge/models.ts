@@ -134,6 +134,22 @@ export type CaptureKind = 'transcript_excerpt' | 'ai_key_point' | 'ai_summary' |
 /** How the user saved a YouTube capture. */
 export type CaptureMode = 'moment' | 'selection'
 
+/**
+ * Turning a stored moment's time window into the point made there. A capture
+ * with this still pending/running is not synced; the moment queue enqueues it
+ * once processing settles (done, or failed and kept as a bookmark).
+ */
+export interface MomentProcessing {
+  status: 'pending' | 'running' | 'done' | 'failed'
+  attempts: number
+  nextAttemptAt: number
+  /** Where the point came from: the transcript window, or Gemini watching the clip. */
+  via?: 'transcript' | 'video'
+  /** Last error, shown in the Saved tab. */
+  error?: string
+  updatedAt: number
+}
+
 export interface Capture {
   id: ID
   type: 'capture'
@@ -146,6 +162,8 @@ export interface Capture {
   captureMode?: CaptureMode
   /** A moment saved without a transcript passage. */
   transcriptUnavailable?: boolean
+  /** Store moment: processing of its time window (see MomentProcessing). */
+  processing?: MomentProcessing
   sourceId: ID
   sourceType: SourceType
   sourceName: string

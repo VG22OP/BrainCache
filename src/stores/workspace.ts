@@ -344,6 +344,17 @@ export const useWorkspace = defineStore('workspace', () => {
     persist(db.captures.update(captureId, { knowledgePageId }), 'Could not link the capture')
   }
 
+  /** Replace fields of a capture (memory first, then IndexedDB). Returns the new capture. */
+  function patchCapture(captureId: ID, patch: Partial<Capture>): Capture | null {
+    const c = captures.get(captureId)
+    if (!c) return null
+    // Plain copy: IndexedDB can't clone reactive proxies.
+    const updated = JSON.parse(JSON.stringify({ ...c, ...patch })) as Capture
+    captures.set(captureId, updated)
+    persist(db.captures.put(updated), 'Could not save the capture')
+    return updated
+  }
+
   /** Edit a saved moment or selection; the caller re-syncs it to Notion. */
   function updateCaptureText(captureId: ID, text: string): Capture | null {
     const c = captures.get(captureId)
@@ -605,6 +616,7 @@ export const useWorkspace = defineStore('workspace', () => {
     setSourceKnowledgePage,
     setCaptureKnowledgePage,
     updateCaptureText,
+    patchCapture,
     createTopic,
     updateTopic,
     renameTopic,

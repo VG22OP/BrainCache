@@ -16,7 +16,14 @@ export function captureSyncNotice(
   records: Map<string, SyncRecord>,
   notion: ProviderConnection | undefined,
 ): CaptureSyncNotice | null {
-  if (!captures.length) return null
+  // Moments still being processed aren't meant to be in Notion yet.
+  const processing = captures.filter((c) => c.processing?.status === 'pending' || c.processing?.status === 'running')
+  captures = captures.filter((c) => !processing.includes(c))
+  if (!captures.length) {
+    return processing.length
+      ? { kind: 'pending', text: `Finding the point of ${processing.length} moment${processing.length === 1 ? '' : 's'}…` }
+      : null
+  }
   const failed = captures.filter((c) => records.get(c.id)?.status === 'failed')
   const pending = captures.filter((c) => {
     const status = records.get(c.id)?.status
@@ -24,7 +31,9 @@ export function captureSyncNotice(
   })
   const local = captures.filter((c) => !records.get(c.id))
   const synced = captures.filter((c) => records.get(c.id)?.status === 'synced')
-  const ready = !!notion?.destination
+  // Videos sync to their own destination; PDFs to the Books one (or the legacy single one).
+  const isVideo = captures.some((c) => c.sourceType === 'youtube')
+  const ready = isVideo ? !!notion?.destinations?.youtube : !!(notion?.destinations?.pdf ?? notion?.destination)
 
   if (failed.length) {
     const last = records.get(failed[0].id)

@@ -25,7 +25,7 @@ import {
 } from './transcript'
 import { cleanTranscript } from './cleanTranscript'
 import { resolveSelection, type DomPosition, type YtPosition } from './selection'
-import { momentParagraph } from './playback'
+import { momentQueue } from './momentQueue'
 import { deleteSummary, generateSummary, getCachedSummary, isSummaryStale } from './summary'
 import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
 import { createPlayerHost, removePlayerHost } from './playerPortal'
@@ -498,10 +498,11 @@ async function saveSummary() {
 }
 
 // ---------- Store moment ----------
-function showCaptureToast(capture: Capture) {
-  const at = capture.locator.kind === 'youtube' ? formatTime(capture.locator.startTime) : ''
+function showCaptureToast(capture: Capture, tappedAt?: number) {
+  const at = formatTime(tappedAt ?? (capture.locator.kind === 'youtube' ? capture.locator.startTime : 0))
   const label = capture.captureMode === 'selection' ? 'Selection saved' : 'Moment saved'
-  momentToast.value = { text: `${label} · ${at}`, captureId: capture.id }
+  const note = capture.processing ? ' · finding the point…' : ''
+  momentToast.value = { text: `${label} · ${at}${note}`, captureId: capture.id }
   clearTimeout(momentTimer)
   momentTimer = window.setTimeout(() => (momentToast.value = null), 6000)
 }
@@ -514,73 +515,75 @@ function undoMoment() {
   void ws.deleteCapture(id)
 }
 
+// How far back Store moment looks; the point you just heard sits in this window.
+const LOOKBACK_CHOICES = [30, 45, 60, 90] as const
+/** Seconds after the tap kept too, so a sentence you're mid-way through still counts. */
+const AFTER_TAP_SECONDS = 2
+function readLookback(): number {
+  try {
+    const v = Number(localStorage.getItem('bc.momentLookback'))
+    return (LOOKBACK_CHOICES as readonly number[]).includes(v) ? v : 45
+  } catch {
+    return 45
+  }
+}
+const lookback = ref(readLookback())
+watch(lookback, (v) => {
+  try {
+    localStorage.setItem('bc.momentLookback', String(v))
+  } catch {}
+})
+
 /**
- * One tap: save the passage at the playhead, or a timestamp-only bookmark when
- * no reliable transcript passage exists. Never asks an LLM to invent text.
+ * One tap: save the last `lookback` seconds as a moment, instantly. The point
+ * made in that window is worked out in the background (momentQueue): from the
+ * transcript when there is one, otherwise by Gemini watching just that clip.
+ * It reaches Notion once processed, or as a bookmark if processing can't run.
  */
 async function storeMoment() {
   if (!ws.canvas || !source.value) return
   const t = currentTime.value
+  const start = Math.max(0, t - lookback.value)
+  const end = duration.value ? Math.min(duration.value, t + AFTER_TAP_SECONDS) : t + AFTER_TAP_SECONDS
+  // The window's own transcript text, when it's timed: verbatim words for path A.
   const timed = transcript.value?.status === 'ok' && !transcript.value.untimed
-  const paragraph = timed ? momentParagraph(cleanParagraphs.value, t) : null
-  const segs = transcript.value?.segments ?? []
-  let capture: Capture
-  if (paragraph) {
-    const cited = paragraph.segmentIds
-      .map((id) => segs.find((s) => s.id === id))
-      .filter((s): s is (typeof segs)[number] => !!s)
-    const originalText = cited.map((s) => s.text).join(' ').trim()
-    const first = segs.findIndex((s) => s.id === paragraph.segmentIds[0])
-    const last = segs.findIndex((s) => s.id === paragraph.segmentIds[paragraph.segmentIds.length - 1])
-    capture = {
-      id: newId(),
-      type: 'capture',
-      text: paragraph.text,
-      ...(originalText ? { originalText } : {}),
-      captureKind: 'moment',
-      captureMode: 'moment',
-      sourceId: sourceId.value,
-      sourceType: 'youtube',
-      sourceName: title.value,
-      locator: {
-        kind: 'youtube',
-        videoId: videoId.value,
-        startTime: paragraph.startTime,
-        endTime: paragraph.endTime,
-        segmentIds: paragraph.segmentIds,
-        ...(transcript.value?.source === 'ai' ? { aiTranscript: true } : {}),
-        ...(first >= 0 ? { startSegment: first } : {}),
-        ...(last >= 0 ? { endSegment: last } : {}),
-      },
-      canvasId: ws.canvas.id,
-      ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
-      createdAt: Date.now(),
-    }
-  } else {
-    capture = {
-      id: newId(),
-      type: 'capture',
-      text: 'Transcript unavailable',
-      captureKind: 'moment',
-      captureMode: 'moment',
-      transcriptUnavailable: true,
-      sourceId: sourceId.value,
-      sourceType: 'youtube',
-      sourceName: title.value,
-      locator: {
-        kind: 'youtube',
-        videoId: videoId.value,
-        startTime: t,
-        endTime: t,
-        segmentIds: [],
-      },
-      canvasId: ws.canvas.id,
-      ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
-      createdAt: Date.now(),
-    }
+  const segs = timed
+    ? (transcript.value?.segments ?? []).filter((s) => s.start < end && s.start + Math.max(s.duration, 0.5) > start)
+    : []
+  const words = segs.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim()
+  const all = transcript.value?.segments ?? []
+  const first = segs.length ? all.indexOf(segs[0]) : -1
+  const last = segs.length ? all.indexOf(segs[segs.length - 1]) : -1
+  const now = Date.now()
+  const capture: Capture = {
+    id: newId(),
+    type: 'capture',
+    text: `Moment at ${formatTime(t)}`,
+    ...(words ? { originalText: words } : {}),
+    captureKind: 'moment',
+    captureMode: 'moment',
+    sourceId: sourceId.value,
+    sourceType: 'youtube',
+    sourceName: title.value,
+    locator: {
+      kind: 'youtube',
+      videoId: videoId.value,
+      startTime: start,
+      endTime: end,
+      segmentIds: segs.map((s) => s.id),
+      ...(words && transcript.value?.source === 'ai' ? { aiTranscript: true } : {}),
+      ...(first >= 0 ? { startSegment: first } : {}),
+      ...(last >= 0 ? { endSegment: last } : {}),
+    },
+    processing: { status: 'pending', attempts: 0, nextAttemptAt: now, updatedAt: now },
+    canvasId: ws.canvas.id,
+    ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
+    createdAt: now,
   }
   const ok = await saveCapture(capture, { noteCard: false })
-  if (ok) showCaptureToast(capture)
+  if (!ok) return
+  momentQueue.add(capture.id)
+  showCaptureToast(capture, t)
 }
 
 // ---------- Save selection ----------
@@ -777,6 +780,12 @@ onBeforeUnmount(() => {
           </svg>
         </a>
         <div class="yt__spacer" />
+        <label class="yt__lookback" title="How far back Store moment looks for the point you just heard">
+          <span>Last</span>
+          <select v-model.number="lookback" aria-label="Store moment looks back">
+            <option v-for="s in LOOKBACK_CHOICES" :key="s" :value="s">{{ s }}s</option>
+          </select>
+        </label>
         <button class="yt__btn yt__btn--primary" :disabled="!ready" @click="storeMoment">
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <path d="M3 1.5h6v9L6 8.2 3 10.5z" />
@@ -855,6 +864,7 @@ onBeforeUnmount(() => {
           role="tabpanel"
           aria-label="Saved moments"
           :captures="captures"
+          :source-id="sourceId"
           @seek="seek"
         />
         <YouTubeSummaryPanel
@@ -1024,6 +1034,24 @@ onBeforeUnmount(() => {
 }
 .yt__spacer {
   flex: 1;
+}
+.yt__lookback {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--text-caption);
+}
+.yt__lookback select {
+  height: 30px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
 }
 .yt__btn {
   flex: none;
