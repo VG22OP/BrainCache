@@ -56,45 +56,97 @@ let textGeneration = 0
 const cssW = computed(() => props.size.width * props.scale)
 const cssH = computed(() => props.size.height * props.scale)
 
-/** The saved capture under the pointer, if any. */
-const hovered = ref<{ id: string; rect: NormRect } | null>(null)
+// ---------- Delete button for saved highlights (Notes Mode) ----------
+// One button per highlighted passage, pinned to the passage's top-right
+// corner, not to the line under the pointer. The whole passage, the gaps
+// between its lines, and a margin that covers the button count as "on it",
+// so moving the pointer to the button never makes it disappear.
+const HOVER_MARGIN_PX = 16
+const HIDE_DELAY_MS = 350
 
-function onPointerMove(e: PointerEvent) {
-  if (!props.deletable) return
-  // Keep the button alive while the pointer is on it, even though it sits
-  // partly outside the highlight rectangle.
-  if ((e.target as HTMLElement).closest?.('.mark__delete')) return
-  const box = pageEl.value?.getBoundingClientRect()
-  if (!box) return
-  const x = (e.clientX - box.left) / box.width
-  const y = (e.clientY - box.top) / box.height
-  const hit = props.highlights.find(
-    (h) => x >= h.rect.x && x <= h.rect.x + h.rect.w && y >= h.rect.y && y <= h.rect.y + h.rect.h,
-  )
-  if (!hit) {
-    if (hovered.value) hovered.value = null
-  } else if (hovered.value?.id !== hit.id || hovered.value.rect !== hit.rect) {
-    hovered.value = { id: hit.id, rect: hit.rect }
+/** Bounding box of each capture's highlight on this page (normalized). */
+const passages = computed(() => {
+  const boxes = new Map<string, { x0: number; y0: number; x1: number; y1: number }>()
+  for (const h of props.highlights) {
+    const b = boxes.get(h.id)
+    const x1 = h.rect.x + h.rect.w
+    const y1 = h.rect.y + h.rect.h
+    if (!b) boxes.set(h.id, { x0: h.rect.x, y0: h.rect.y, x1, y1 })
+    else boxes.set(h.id, { x0: Math.min(b.x0, h.rect.x), y0: Math.min(b.y0, h.rect.y), x1: Math.max(b.x1, x1), y1: Math.max(b.y1, y1) })
+  }
+  return boxes
+})
+
+/** The saved passage under the pointer, if any. */
+const hoveredId = ref<string | null>(null)
+let hideTimer: number | undefined
+
+function setHovered(id: string | null) {
+  if (id) {
+    clearTimeout(hideTimer)
+    hideTimer = undefined
+    hoveredId.value = id
+  } else if (hoveredId.value && hideTimer === undefined) {
+    // A short grace period, so a quick reach for the button still lands.
+    hideTimer = window.setTimeout(() => {
+      hideTimer = undefined
+      hoveredId.value = null
+    }, HIDE_DELAY_MS)
   }
 }
 
-function onPointerLeave() {
-  hovered.value = null
+function onPointerMove(e: PointerEvent) {
+  if (!props.deletable) return
+  if ((e.target as HTMLElement).closest?.('.mark__delete')) return setHovered(hoveredId.value)
+  const box = pageEl.value?.getBoundingClientRect()
+  if (!box || !box.width || !box.height) return
+  const x = (e.clientX - box.left) / box.width
+  const y = (e.clientY - box.top) / box.height
+  const mx = HOVER_MARGIN_PX / box.width
+  const my = HOVER_MARGIN_PX / box.height
+  // The smallest passage containing the pointer wins when passages overlap.
+  let best: { id: string; area: number } | null = null
+  for (const [id, b] of passages.value) {
+    if (x < b.x0 - mx || x > b.x1 + mx || y < b.y0 - my || y > b.y1 + my) continue
+    const area = (b.x1 - b.x0) * (b.y1 - b.y0)
+    if (!best || area < best.area) best = { id, area }
+  }
+  setHovered(best?.id ?? null)
 }
 
+function onPointerLeave() {
+  setHovered(null)
+}
+
+const deleteButton = computed(() => {
+  const id = hoveredId.value
+  const b = id ? passages.value.get(id) : undefined
+  return id && b ? { id, style: { left: `${b.x1 * 100}%`, top: `${b.y0 * 100}%` } } : null
+})
+
 function onDelete() {
-  const h = hovered.value
-  if (!h) return
-  hovered.value = null
-  emit('delete-capture', h.id)
+  const id = hoveredId.value
+  if (!id) return
+  clearTimeout(hideTimer)
+  hideTimer = undefined
+  hoveredId.value = null
+  emit('delete-capture', id)
 }
 
 watch(
   () => props.deletable,
   (on) => {
-    if (!on) hovered.value = null
+    if (!on) {
+      clearTimeout(hideTimer)
+      hideTimer = undefined
+      hoveredId.value = null
+    }
   },
 )
+// The passage was deleted elsewhere: drop its button.
+watch(passages, (p) => {
+  if (hoveredId.value && !p.has(hoveredId.value)) hoveredId.value = null
+})
 
 /** Bitmap pixels per layout px needed to look sharp on this screen. */
 function sharpScale() {
@@ -387,10 +439,6 @@ const pct = (r: NormRect) => ({
   width: `${r.w * 100}%`,
   height: `${r.h * 100}%`,
 })
-const deleteStyle = (r: NormRect) => ({
-  left: `${(r.x + r.w) * 100}%`,
-  top: `${r.y * 100}%`,
-})
 </script>
 
 <template>
@@ -405,16 +453,22 @@ const deleteStyle = (r: NormRect) => ({
     <div ref="canvasHost" class="pdf-page__canvas" />
     <div ref="detailHost" class="pdf-page__detail" />
     <div class="pdf-page__marks">
-      <div v-for="(h, i) in highlights" :key="'h' + i" class="mark mark--saved" :style="pct(h.rect)" />
+      <div
+        v-for="(h, i) in highlights"
+        :key="'h' + i"
+        class="mark mark--saved"
+        :class="{ 'is-target': deleteButton?.id === h.id }"
+        :style="pct(h.rect)"
+      />
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
     </div>
     <div ref="textHost" class="pdf-page__text" />
-    <div v-if="deletable && hovered" class="pdf-page__deletes">
+    <div v-if="deletable && deleteButton" class="pdf-page__deletes">
       <button
         type="button"
         class="mark__delete"
-        :style="deleteStyle(hovered.rect)"
-        title="Delete capture"
+        :style="deleteButton.style"
+        title="Delete this highlighted passage"
         aria-label="Delete capture"
         @pointerdown.stop
         @click.stop="onDelete"
@@ -478,19 +532,24 @@ const deleteStyle = (r: NormRect) => ({
 .pdf-page__deletes {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 5; /* above the page-number / error overlays, which would swallow the click */
   pointer-events: none;
+}
+/* The passage the × would delete. */
+.mark--saved.is-target {
+  background: rgb(255 196 0 / 0.5);
+  box-shadow: 0 0 0 1px rgb(214 150 0 / 0.55);
 }
 .mark__delete {
   position: absolute;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--danger);
   color: #fff;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   pointer-events: auto;
@@ -546,6 +605,7 @@ const deleteStyle = (r: NormRect) => ({
   place-items: center;
   color: #b3b3b3;
   font-size: 13px;
+  pointer-events: none; /* informational only; never blocks text or buttons */
 }
 .pdf-page__error {
   color: var(--danger);
