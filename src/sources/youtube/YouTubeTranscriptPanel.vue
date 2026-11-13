@@ -571,6 +571,11 @@ function delay(i: number) {
   box-shadow: var(--shadow-md);
   cursor: pointer;
 }
+/* Keep the positioning transform while pressed (the global button:active
+   rule would replace it and the button would jump away mid-click). */
+.tp__save-selection:active {
+  transform: translate(-50%, -100%) scale(0.96);
+}
 .tp__skeleton {
   flex: 1;
   min-height: 0;

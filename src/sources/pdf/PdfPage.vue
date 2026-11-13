@@ -559,6 +559,12 @@ const pct = (r: NormRect) => ({
 .mark__delete:hover {
   filter: brightness(1.1);
 }
+/* The global button:active rule replaces `transform`, which would drop the
+   centring and make the button jump out from under the pointer mid-press
+   (so the click never lands). Keep the centring and add the press scale. */
+.mark__delete:active {
+  transform: translate(-50%, -50%) scale(0.92);
+}
 .mark__delete:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
