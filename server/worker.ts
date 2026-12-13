@@ -1,11 +1,12 @@
 import { createApp } from './app.js'
-import { handleLogin, handleLogout, hasSession } from './auth.js'
+import { authConfig, finishGoogle, handleLogout, handlePasswordLogin, loginPage, sessionUser, startGoogle, type AuthEnv } from './auth.js'
 import type { Store } from './store.js'
 
 /**
  * Cloudflare Worker entry (npm run deploy). One Worker serves both the built
- * web app (dist/, via the ASSETS binding) and /api. Everything except /login
- * needs a session from signing in with APP_PASSWORD (a Worker secret).
+ * web app (dist/, via the ASSETS binding) and /api. Everything except the
+ * sign-in pages needs a session (see auth.ts: Google sign-in with an email
+ * allowlist, or a shared password until Google is set up).
  * Secrets live in Workers KV; AI keys can also be set as Worker secrets.
  */
 
@@ -20,10 +21,9 @@ interface Fetcher {
   fetch(req: Request): Promise<Response>
 }
 
-export interface Env {
+export interface Env extends AuthEnv {
   ASSETS: Fetcher
   BRAINCACHE_KV: KVNamespace
-  APP_PASSWORD?: string
 }
 
 let app: ReturnType<typeof createApp> | null = null
@@ -47,16 +47,18 @@ const json = (status: number, error: string) =>
 
 export default {
   async fetch(req: Request, env: Env, ctx: unknown): Promise<Response> {
-    const password = env.APP_PASSWORD?.trim()
-    // Fail closed: without a password set, nobody gets in.
-    if (!password) return json(500, 'APP_PASSWORD is not set. Run: npx wrangler secret put APP_PASSWORD')
+    const cfg = authConfig(env)
+    // Fail closed: with no sign-in method configured, nobody gets in.
+    if (!cfg) return json(500, 'Sign-in is not configured. See README → Deploy.')
 
     const { pathname } = new URL(req.url)
-    if (pathname === '/login') return handleLogin(req, password, env.BRAINCACHE_KV)
+    if (pathname === '/login') return req.method === 'POST' ? handlePasswordLogin(req, cfg, env.BRAINCACHE_KV) : loginPage(cfg)
     if (pathname === '/logout') return handleLogout(req)
+    if (pathname === '/auth/google') return startGoogle(req, cfg)
+    if (pathname === '/auth/google/callback') return finishGoogle(req, cfg)
 
     const isApi = pathname === '/api' || pathname.startsWith('/api/')
-    if (!(await hasSession(req, password))) {
+    if (!(await sessionUser(req, cfg))) {
       return isApi ? json(401, 'Sign in again.') : Response.redirect(new URL('/login', req.url).toString(), 303)
     }
     if (isApi) return getApp(env).fetch(req, env, ctx as never)
