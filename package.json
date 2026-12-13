@@ -6,7 +6,9 @@
     "dev:web": "vite",
     "dev:api": "tsx watch server/index.ts",
     "build": "npm run typecheck && vite build",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json"
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p server/tsconfig.json",
+    "preview:cf": "vite build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
   },
   "type": "module",
   "dependencies": {
@@ -19,13 +21,15 @@
     "vue": "^3.5.44"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.10",
     "concurrently": "^10.0.6",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vite": "^8.3.5",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.3.14",
+    "wrangler": "^4.173.1"
   },
   "private": true
 }

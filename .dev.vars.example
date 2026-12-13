@@ -1,0 +1,8 @@
+# Copy to .dev.vars for `npm run preview:cf` (local Worker via wrangler dev).
+# Password for the local sign-in page.
+APP_PASSWORD=local-dev-password
+
+# Optional AI keys, same names as .env.example
+# GEMINI_API_KEY=
+# BRAINCACHE_AI_API_KEY=
+# BRAINCACHE_AI_MODEL=

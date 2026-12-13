@@ -1,11 +1,16 @@
-{
+﻿{
   "version": "0.0.1",
   "configurations": [
     {
       "name": "braincache",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
-      "port": 5173
+      "runtimeArgs": ["run", "dev"],      "port": 5173
+    },
+    {
+      "name": "braincache-worker",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "--port", "8799"],
+      "port": 8799
     }
   ]
 }

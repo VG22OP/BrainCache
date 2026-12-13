@@ -1,272 +1,51 @@
 import './env.js'
 import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Client } from '@notionhq/client'
-import {
-  appendCapture,
-  isCurrentSchema,
-  listDataSources,
-  makeClient,
-  migrateYouTubeEntries,
-  prepareDataSource,
-  SyncError,
-  toSyncError,
-  whoAmI,
-  type CaptureDTO,
-  type MigrationInput,
-  type NotionSchema,
-} from './notion.js'
-import { describeLibrary, getBlockChildren, getPageContent, listChildPages, listLibraryPages } from './knowledge.js'
-import { fetchYouTubeInfo, YouTubeError, type TranscriptSegment } from './youtube.js'
-import { summarizeTranscript, SummaryError, summaryConfigured } from './ai.js'
-import { analyzeVideo, generateAiTranscript, geminiConfigured } from './gemini.js'
-import { MomentError, processMoment } from './moments.js'
-import { extractiveSummary, type ExtractiveParagraph } from './extractive.js'
-import { reflectOnVideo, type ReflectionInput } from './reflect.js'
+import { createApp } from './app.js'
+import type { Store } from './store.js'
 
 /**
- * Local-only API server. Its one job is to hold the Notion secret and talk to
- * Notion's API, which browsers can't call directly. It stores no knowledge.
+ * Local dev server (npm run dev). Secrets live in server/.data/ (git-ignored),
+ * and only requests addressed to localhost are accepted. The deployed version
+ * is server/worker.ts.
  */
-const PORT = Number(process.env.PORT ?? 8787)
+
+// API_PORT, not PORT: dev launchers set PORT for the web server (5173), and the
+// Vite proxy in vite.config.ts expects the API on 8787.
+const PORT = Number(process.env.API_PORT ?? 8787)
 const DATA_DIR = join(dirname(fileURLToPath(import.meta.url)), '.data')
-const TOKEN_FILE = join(DATA_DIR, 'notion.json')
+const file = (key: string) => join(DATA_DIR, `${key}.json`)
 
-let notion: { client: Client; accountName: string } | null = null
-
-async function loadToken() {
-  try {
-    const saved = JSON.parse(await readFile(TOKEN_FILE, 'utf8')) as { token: string; accountName: string }
-    notion = { client: makeClient(saved.token), accountName: saved.accountName }
-  } catch {
-    notion = null
-  }
+const fileStore: Store = {
+  async get(key) {
+    try {
+      return await readFile(file(key), 'utf8')
+    } catch {
+      return null
+    }
+  },
+  async put(key, value) {
+    await mkdir(DATA_DIR, { recursive: true })
+    await writeFile(file(key), value, { mode: 0o600 })
+  },
+  async delete(key) {
+    await rm(file(key), { force: true })
+  },
 }
 
-function requireNotion() {
-  if (!notion) throw new SyncError('Notion is not connected', 401, false, 'unauthorized')
-  return notion.client
-}
-
-const app = new Hono()
-
-// Only accept requests addressed to localhost (blocks DNS-rebinding), and only
-// JSON bodies for writes (forces a CORS preflight that other sites can't pass).
-app.use('*', async (c, next) => {
-  const host = (c.req.header('host') ?? '').replace(/:\d+$/, '')
-  if (host !== 'localhost' && host !== '127.0.0.1') return c.json({ error: 'Forbidden host' }, 403)
-  if (c.req.method !== 'GET' && c.req.method !== 'DELETE' && !c.req.header('content-type')?.includes('application/json')) {
-    return c.json({ error: 'JSON required' }, 415)
-  }
-  await next()
+const app = createApp({
+  store: fileStore,
+  // Only accept requests addressed to localhost (blocks DNS-rebinding).
+  guard: async (c, next) => {
+    const host = (c.req.header('host') ?? '').replace(/:\d+$/, '')
+    if (host !== 'localhost' && host !== '127.0.0.1') return c.json({ error: 'Forbidden host' }, 403)
+    await next()
+  },
 })
 
-app.onError((e, c) => {
-  if (e instanceof YouTubeError) {
-    return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
-  }
-  if (e instanceof SummaryError) {
-    return c.json({ error: e.message, code: e.code, retryable: e.status >= 500 }, e.status as 400)
-  }
-  if (e instanceof MomentError) {
-    return c.json({ error: e.message, code: e.code, retryable: e.retryable, retryAfterMs: e.retryAfterMs }, e.status as 400)
-  }
-  const err = toSyncError(e)
-  if (err.status >= 500) console.error(e)
-  return c.json(
-    { error: err.message, code: err.code, retryable: err.retryable, retryAfterMs: err.retryAfterMs },
-    err.status as 400,
-  )
-})
-
-app.get('/api/notion/connection', (c) => c.json({ connected: !!notion, accountName: notion?.accountName }))
-
-app.post('/api/notion/connection', async (c) => {
-  const { token } = await c.req.json<{ token?: string }>()
-  if (!token) throw new SyncError('Missing integration secret', 400, false)
-  const client = makeClient(token)
-  const accountName = await whoAmI(client) // validates the secret
-  await mkdir(DATA_DIR, { recursive: true })
-  await writeFile(TOKEN_FILE, JSON.stringify({ token, accountName }), { mode: 0o600 })
-  notion = { client, accountName }
-  return c.json({ accountName })
-})
-
-app.delete('/api/notion/connection', async (c) => {
-  notion = null
-  await rm(TOKEN_FILE, { force: true })
-  return c.json({ ok: true })
-})
-
-app.get('/api/notion/destinations', async (c) => {
-  const results = await listDataSources(requireNotion(), c.req.query('q') ?? '')
-  return c.json({ results })
-})
-
-app.post('/api/notion/destinations/:id/prepare', async (c) => {
-  return c.json(await prepareDataSource(requireNotion(), c.req.param('id')))
-})
-
-// ---------- Knowledge Library (read side) ----------
-
-app.get('/api/notion/libraries/:id/shape', async (c) => {
-  return c.json(await describeLibrary(requireNotion(), c.req.param('id')))
-})
-
-app.get('/api/notion/libraries/:id/pages', async (c) => {
-  const q = c.req.query()
-  const editedAfter = Number(q.editedAfter)
-  return c.json(
-    await listLibraryPages(requireNotion(), c.req.param('id'), {
-      editedAfter: Number.isFinite(editedAfter) && editedAfter > 0 ? editedAfter : undefined,
-      cursor: q.cursor || undefined,
-      groupProp: q.groupProp || undefined,
-      parentProp: q.parentProp || undefined,
-      sourceIdProp: q.sourceIdProp || undefined,
-    }),
-  )
-})
-
-app.get('/api/notion/pages/:id/children', async (c) => {
-  return c.json({ results: await listChildPages(requireNotion(), c.req.param('id')) })
-})
-
-app.get('/api/notion/pages/:id', async (c) => {
-  return c.json(await getPageContent(requireNotion(), c.req.param('id')))
-})
-
-app.get('/api/notion/blocks/:id/children', async (c) => {
-  return c.json({ results: await getBlockChildren(requireNotion(), c.req.param('id')) })
-})
-
-// ---------- Capture sync (write side) ----------
-
-app.post('/api/notion/captures', async (c) => {
-  const client = requireNotion()
-  const body = await c.req.json<{
-    dataSourceId: string
-    schema: NotionSchema
-    checkExisting?: boolean
-    targetPageId?: string
-    capture: CaptureDTO
-  }>()
-  let schema = body.schema
-  // A schema cached before captures were grouped per source lacks the new properties.
-  const stale = !isCurrentSchema(schema)
-  if (stale) schema = (await prepareDataSource(client, body.dataSourceId)).meta
-  try {
-    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, !!body.checkExisting, body.targetPageId)
-    return c.json(stale ? { ...res, meta: schema } : res)
-  } catch (e) {
-    // The database's properties may have been renamed in Notion since we cached them.
-    if (toSyncError(e).code !== 'validation_error') throw e
-    schema = (await prepareDataSource(client, body.dataSourceId)).meta
-    const res = await appendCapture(client, body.dataSourceId, schema, body.capture, true, body.targetPageId)
-    return c.json({ ...res, meta: schema })
-  }
-})
-
-app.delete('/api/notion/captures/:blockId', async (c) => {
-  const client = requireNotion()
-  await client.blocks.delete({ block_id: c.req.param('blockId') })
-  return c.json({ ok: true })
-})
-
-// ---------- Notion migration ----------
-// Copy YouTube pages from BooksOP into VideosOP. Dry run first; archiving is
-// a separate, verified step and never deletes anything.
-
-app.post('/api/notion/migrate/youtube', async (c) => {
-  const client = requireNotion()
-  const body = await c.req.json<MigrationInput>()
-  return c.json(await migrateYouTubeEntries(client, body))
-})
-
-// ---------- YouTube transcripts ----------
-
-app.get('/api/youtube/:videoId', async (c) => {
-  return c.json(await fetchYouTubeInfo(c.req.param('videoId'), { language: c.req.query('lang') || undefined }))
-})
-
-// Generate a timestamped transcript with Gemini, for videos whose original
-// captions are blocked or absent. The client calls this automatically after a
-// blocked/no_captions result; manual import remains the fallback. Without a
-// Gemini key this answers 503 gemini_not_configured and the client shows the
-// manual fallback instead.
-app.post('/api/youtube/:videoId/transcript', async (c) => {
-  const body = await c.req.json<{ url?: string; title?: string; duration?: number }>()
-  const videoId = c.req.param('videoId')
-  return c.json(
-    await generateAiTranscript({
-      videoId,
-      url: body.url ?? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-      title: body.title,
-      duration: body.duration,
-    }),
-  )
-})
-
-// Store moment: the point made in the seconds before the tap (see moments.ts).
-app.post('/api/youtube/:videoId/moment', async (c) => {
-  const body = await c.req.json<{ title?: string; start: number; end: number; transcript?: string }>()
-  return c.json(await processMoment({ videoId: c.req.param('videoId'), ...body }))
-})
-
-app.post('/api/youtube/:videoId/summary', async (c) => {
-  const body = await c.req.json<{
-    url?: string
-    title?: string
-    duration?: number
-    untimed?: boolean
-    segments?: TranscriptSegment[]
-    paragraphs?: ExtractiveParagraph[]
-  }>()
-  const videoId = c.req.param('videoId')
-  if (geminiConfigured()) {
-    return c.json(
-      await analyzeVideo({
-        videoId,
-        url: body.url ?? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-        title: body.title,
-        duration: body.duration,
-      }),
-    )
-  }
-  if (summaryConfigured()) {
-    return c.json(
-      await summarizeTranscript({
-        videoId,
-        title: body.title,
-        segments: body.segments ?? [],
-        untimed: body.untimed,
-      }),
-    )
-  }
-  // No AI key: return a grounded extractive summary rather than an error.
-  return c.json(
-    extractiveSummary({
-      videoId,
-      title: body.title,
-      segments: body.segments ?? [],
-      paragraphs: body.paragraphs,
-      untimed: body.untimed,
-    }),
-  )
-})
-
-// ---------- Reflection ----------
-// The browser sends a bounded set of the user's own captures and thoughts.
-// The server returns one connection and one question; it stores nothing.
-
-app.post('/api/reflect', async (c) => {
-  const body = await c.req.json<ReflectionInput>()
-  return c.json(await reflectOnVideo(body))
-})
-
-await loadToken()
+const connected = !!(await fileStore.get('notion'))
 serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, () => {
-  console.log(`BrainCache API on http://127.0.0.1:${PORT} (Notion ${notion ? 'connected' : 'not connected'})`)
+  console.log(`BrainCache API on http://127.0.0.1:${PORT} (Notion ${connected ? 'connected' : 'not connected'})`)
 })
