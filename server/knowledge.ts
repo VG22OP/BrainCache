@@ -269,3 +269,20 @@ export async function getPageContent(client: Client, pageId: string) {
   }
   return { page: meta, blocks, truncated }
 }
+
+/** Rename a page: sets whichever property is its title (database rows and plain pages alike). */
+export async function renamePage(client: Client, pageId: string, title: string) {
+  const page = (await client.pages.retrieve({ page_id: pageId })) as unknown as {
+    properties?: Record<string, { type?: string }>
+  }
+  const key = Object.entries(page.properties ?? {}).find(([, p]) => p.type === 'title')?.[0] ?? 'title'
+  await client.pages.update({
+    page_id: pageId,
+    properties: { [key]: { title: [{ type: 'text', text: { content: title } }] } },
+  })
+}
+
+/** Move a page to Notion's trash (restorable from Notion for 30 days). */
+export async function trashPage(client: Client, pageId: string) {
+  await client.pages.update({ page_id: pageId, in_trash: true })
+}

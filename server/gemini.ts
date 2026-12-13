@@ -21,6 +21,25 @@ const TIMEOUT_MS = 180_000
 const POLL_INTERVAL_MS = 4_000
 const REQUEST_TIMEOUT_MS = 30_000
 
+/** Turn a Gemini HTTP failure into a message the user can act on. */
+function geminiHttpError(status: number, detail: string): SummaryError {
+  if (status === 401 || (status === 403 && /API_KEY|ACCESS_TOKEN|PERMISSION_DENIED/.test(detail))) {
+    return new SummaryError(
+      'Google rejected the Gemini API key. Add a valid key (it starts with “AIza”) in Settings → AI keys.',
+      502,
+      'gemini_bad_key',
+    )
+  }
+  if (status === 429) {
+    return new SummaryError(
+      "Gemini's free limit for this model is used up for now. Try again later, or pick another model in Settings → AI keys.",
+      502,
+      'gemini_quota',
+    )
+  }
+  return new SummaryError(`Gemini returned ${status}${detail ? `: ${detail.slice(0, 300)}` : ''}`, 502, 'gemini_failed')
+}
+
 export function geminiConfigured(): boolean {
   return !!process.env.GEMINI_API_KEY?.trim()
 }
@@ -307,11 +326,7 @@ async function runInteraction(apiKey: string, body: Record<string, unknown>, lab
     })
     if (!res.ok) {
       const detail = await res.text().catch(() => '')
-      throw new SummaryError(
-        `Gemini returned ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
-        502,
-        'gemini_failed',
-      )
+      throw geminiHttpError(res.status, detail)
     }
     interaction = (await res.json().catch(() => null)) as InteractionResponse | null
   } catch (e) {
@@ -332,11 +347,7 @@ async function runInteraction(apiKey: string, body: Record<string, unknown>, lab
       })
       if (!res.ok) {
         const detail = await res.text().catch(() => '')
-        throw new SummaryError(
-          `Gemini returned ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
-          502,
-          'gemini_failed',
-        )
+        throw geminiHttpError(res.status, detail)
       }
       interaction = (await res.json().catch(() => null)) as InteractionResponse | null
     } catch (e) {

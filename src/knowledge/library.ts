@@ -15,8 +15,18 @@ const MAX_CACHED_CONTENT = 50
 const RECENT_COUNT = 8
 
 export type TreeNode =
-  | { kind: 'group'; key: string; label: string; count: number }
+  | { kind: 'group'; key: string; label: string; count: number; libraryId: string }
   | { kind: 'page'; page: KnowledgePage }
+
+/** A Notion database shown as a section of the sidebar. */
+export interface Library {
+  id: string
+  title: string
+  icon?: string
+  /** Which captures go there: PDFs (Books) or YouTube (Videos). */
+  kind: 'books' | 'videos'
+  meta: Record<string, unknown>
+}
 
 export interface RecentEntry {
   pageId: ID
@@ -50,10 +60,14 @@ function isOfflineError(e: unknown) {
  */
 export const useLibrary = defineStore('library', () => {
   // A plain Map behind a shallowRef: one trigger per batch, not per page.
+  // Holds the pages of every library; each page knows its libraryId.
   const pages = shallowRef(new Map<ID, KnowledgePage>())
   const ready = ref(false)
-  const refreshing = ref(false)
-  const error = ref<string | null>(null)
+  const refreshingIds = ref(new Set<string>())
+  const refreshing = computed(() => refreshingIds.value.size > 0)
+  /** Last refresh error per library, shown in that library's section. */
+  const errors = ref(new Map<string, string>())
+  const error = computed(() => [...errors.value.values()][0] ?? null)
   const offline = ref(!navigator.onLine)
   const expanded = ref(new Set<string>())
   const loadingChildren = ref(new Set<ID>())
@@ -66,10 +80,33 @@ export const useLibrary = defineStore('library', () => {
   const contentStale = ref(false)
 
   const conn = computed(() => syncService.state.connections.get(PROVIDER_ID))
-  const libraryId = computed(() => conn.value?.destination?.id ?? null)
-  const libraryTitle = computed(() => conn.value?.destination?.title ?? null)
-  const libState = computed<LibraryState>(() => conn.value?.library ?? {})
   const connected = computed(() => !!conn.value)
+
+  /** Every database the user chose: Books (PDFs) and Videos (YouTube), in that order. */
+  const libraries = computed<Library[]>(() => {
+    const c = conn.value
+    const out: Library[] = []
+    const books = c?.destinations?.pdf ?? c?.destination
+    const videos = c?.destinations?.youtube
+    if (books) out.push({ id: books.id, title: books.title, icon: books.icon, kind: 'books', meta: books.meta })
+    if (videos && videos.id !== books?.id) out.push({ id: videos.id, title: videos.title, icon: videos.icon, kind: 'videos', meta: videos.meta })
+    return out
+  })
+  const libraryIds = computed(() => libraries.value.map((l) => l.id))
+  /** First library, kept for callers that only need to know one exists. */
+  const libraryId = computed(() => libraries.value[0]?.id ?? null)
+  const libraryTitle = computed(() => libraries.value[0]?.title ?? null)
+
+  function libraryFor(sourceType: 'pdf' | 'youtube'): Library | undefined {
+    return libraries.value.find((l) => l.kind === (sourceType === 'youtube' ? 'videos' : 'books'))
+  }
+
+  function libStateOf(id: string): LibraryState {
+    const c = conn.value
+    // Older connections kept the Books library's state in `library`.
+    return c?.libraries?.[id] ?? (id === (c?.destinations?.pdf ?? c?.destination)?.id ? c?.library : undefined) ?? {}
+  }
+  const libState = computed<LibraryState>(() => (libraryId.value ? libStateOf(libraryId.value) : {}))
 
   const reader = (): KnowledgeReader => {
     const p = getProvider(PROVIDER_ID)
@@ -77,15 +114,16 @@ export const useLibrary = defineStore('library', () => {
     return p
   }
 
-  /** Folder property in effect: the user's choice, else a sensible automatic pick. */
-  const groupProp = computed<string | null>(() => {
-    const st = libState.value
+  /** Folder property in effect for a library: the user's choice, else a sensible automatic pick. */
+  function groupPropOf(id: string): string | null {
+    const st = libStateOf(id)
     if (st.groupProp !== undefined) return st.groupProp
     const shape = st.shape
     if (!shape || shape.parentProp) return null // a real tree beats folders
     const c = shape.groupCandidates
     return (c.find((x) => /categor|folder|area|shelf|genre|topic|type|collection/i.test(x.name)) ?? (c.length === 1 ? c[0] : null))?.name ?? null
-  })
+  }
+  const groupProp = computed(() => (libraryId.value ? groupPropOf(libraryId.value) : null))
 
   // ---------- Tree (derived, never fetched per render) ----------
 
@@ -102,25 +140,49 @@ export const useLibrary = defineStore('library', () => {
     return idx
   })
 
-  const rootNodes = computed<TreeNode[]>(() => {
+  /** Top of one library's tree: its folders, then pages without a folder. */
+  const rootNodesByLibrary = computed(() => {
+    const out = new Map<string, TreeNode[]>()
     const roots = childIndex.value.get('root') ?? []
-    if (!groupProp.value) return roots.map((page) => ({ kind: 'page', page }))
-    const groups = new Map<string, number>()
-    const loose: TreeNode[] = []
-    for (const page of roots) {
-      if (page.group) groups.set(page.group, (groups.get(page.group) ?? 0) + 1)
-      else loose.push({ kind: 'page', page })
+    for (const lib of libraries.value) {
+      const mine = roots.filter((p) => p.libraryId === lib.id)
+      const prop = groupPropOf(lib.id)
+      if (!prop) {
+        out.set(lib.id, mine.map((page) => ({ kind: 'page', page })))
+        continue
+      }
+      const groups = new Map<string, number>()
+      const loose: TreeNode[] = []
+      for (const page of mine) {
+        if (page.group) groups.set(page.group, (groups.get(page.group) ?? 0) + 1)
+        else loose.push({ kind: 'page', page })
+      }
+      const folders: TreeNode[] = [...groups]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([label, count]) => ({ kind: 'group', key: `group:${lib.id}:${label}`, label, count, libraryId: lib.id }))
+      out.set(lib.id, [...folders, ...loose])
     }
-    const folders: TreeNode[] = [...groups]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, count]) => ({ kind: 'group', key: `group:${key}`, label: key, count }))
-    return [...folders, ...loose]
+    return out
   })
+  const rootNodes = computed(() => (libraryId.value ? (rootNodesByLibrary.value.get(libraryId.value) ?? []) : []))
+
+  function rootNodesOf(id: string): TreeNode[] {
+    return rootNodesByLibrary.value.get(id) ?? []
+  }
+
+  /** How many pages a library has cached (top-level and nested). */
+  function pageCountOf(id: string) {
+    let n = 0
+    for (const p of pages.value.values()) if (p.libraryId === id) n++
+    return n
+  }
 
   function childrenOf(node: TreeNode): TreeNode[] {
     if (node.kind === 'group') {
-      const label = node.label
-      return (childIndex.value.get('root') ?? []).filter((p) => p.group === label).map((page) => ({ kind: 'page', page }))
+      const { label, libraryId: lid } = node
+      return (childIndex.value.get('root') ?? [])
+        .filter((p) => p.libraryId === lid && p.group === label)
+        .map((page) => ({ kind: 'page', page }))
     }
     return (childIndex.value.get(node.page.id) ?? []).map((page) => ({ kind: 'page', page }))
   }
@@ -173,44 +235,55 @@ export const useLibrary = defineStore('library', () => {
 
   // ---------- Cache ----------
 
-  function expandedKey() {
-    return `bc.libraryExpanded.${libraryId.value}`
-  }
+  // Expanded nodes are keyed by page / folder ids, which are unique across libraries.
+  const EXPANDED_KEY = 'bc.libraryExpanded'
   function readExpanded() {
+    const set = new Set<string>()
     try {
-      return new Set<string>(JSON.parse(localStorage.getItem(expandedKey()) ?? '[]'))
-    } catch {
-      return new Set<string>()
-    }
+      for (const k of JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? '[]') as string[]) set.add(k)
+      // Earlier versions kept one list per library; fold them in.
+      for (const id of libraryIds.value) {
+        for (const k of JSON.parse(localStorage.getItem(`${EXPANDED_KEY}.${id}`) ?? '[]') as string[]) {
+          set.add(k.startsWith('group:') && k.split(':').length === 2 ? `group:${id}:${k.slice(6)}` : k)
+        }
+      }
+    } catch {}
+    return set
   }
   function saveExpanded() {
     try {
-      localStorage.setItem(expandedKey(), JSON.stringify([...expanded.value]))
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded.value]))
     } catch {}
   }
 
   async function loadCache() {
-    const id = libraryId.value
-    if (!id) {
+    const ids = libraryIds.value
+    if (!ids.length) {
       pages.value = new Map()
+      recent.value = []
       ready.value = true
       return
     }
-    const list = await db.knowledgePages.where('libraryId').equals(id).toArray()
-    if (libraryId.value !== id) return
+    const list = await db.knowledgePages.where('libraryId').anyOf(ids).toArray()
+    if (libraryIds.value.join() !== ids.join()) return // libraries changed meanwhile
     pages.value = new Map(list.map((p) => [p.id, p]))
     expanded.value = readExpanded()
-    const opened = await db.knowledgeContent.orderBy('openedAt').reverse().filter((c) => c.libraryId === id).limit(RECENT_COUNT * 2).toArray()
+    const opened = await db.knowledgeContent
+      .orderBy('openedAt')
+      .reverse()
+      .filter((c) => !!c.libraryId && ids.includes(c.libraryId))
+      .limit(RECENT_COUNT * 2)
+      .toArray()
     recent.value = opened.map((c) => ({ pageId: c.pageId, openedAt: c.openedAt, title: c.title, icon: c.icon }))
     ready.value = true
   }
 
-  function toPage(r: RemotePage, prev: KnowledgePage | undefined, extra: Partial<KnowledgePage> = {}): KnowledgePage {
+  function toPage(r: RemotePage, prev: KnowledgePage | undefined, libId: string, extra: Partial<KnowledgePage> = {}): KnowledgePage {
     return {
       id: pageKey(r.externalId),
       providerId: PROVIDER_ID,
       externalId: r.externalId,
-      libraryId: libraryId.value!,
+      libraryId: libId,
       parentId: r.parentExternalId ? pageKey(r.parentExternalId) : null,
       group: r.group,
       title: r.title,
@@ -257,36 +330,53 @@ export const useLibrary = defineStore('library', () => {
     if (gone.length) recent.value = recent.value.filter((r) => !gone.includes(r.pageId))
   }
 
-  async function saveLibraryState(patch: Partial<LibraryState>) {
+  async function saveLibraryState(id: string, patch: Partial<LibraryState>) {
     const c = conn.value
     if (!c) return
-    await syncService.saveConnection({ ...c, library: { ...c.library, ...patch } })
+    const next = { ...libStateOf(id), ...patch }
+    await syncService.saveConnection({ ...c, libraries: { ...c.libraries, [id]: next } })
+  }
+
+  function setMapEntry<K, V>(r: { value: Map<K, V> }, k: K, v: V | undefined) {
+    const m = new Map(r.value)
+    if (v === undefined) m.delete(k)
+    else m.set(k, v)
+    r.value = m
   }
 
   // ---------- Refresh (background, never blocks rendering) ----------
 
-  async function refresh(opts: { full?: boolean } = {}) {
-    const id = libraryId.value
-    if (!id || refreshing.value) return
+  /** Refresh every library, or just one. */
+  async function refresh(opts: { full?: boolean; libraryId?: string } = {}) {
+    for (const lib of libraries.value) {
+      if (opts.libraryId && lib.id !== opts.libraryId) continue
+      await refreshOne(lib, opts)
+    }
+  }
+
+  async function refreshOne(lib: Library, opts: { full?: boolean }) {
+    const id = lib.id
+    if (refreshingIds.value.has(id)) return
     if (!navigator.onLine) {
       offline.value = true
       return
     }
-    refreshing.value = true
+    refreshingIds.value = new Set(refreshingIds.value).add(id)
     try {
       const r = reader()
-      let st = libState.value
+      let st = libStateOf(id)
       if (!st.shape || opts.full) {
         const shape = await r.describeLibrary(id)
-        await saveLibraryState({ shape })
-        st = libState.value
+        await saveLibraryState(id, { shape })
+        st = libStateOf(id)
       }
       const started = Date.now()
-      const full = opts.full || !st.fullSyncedAt || started - st.fullSyncedAt > FULL_REFRESH_EVERY_MS || !pages.value.size
-      const meta = conn.value?.destination?.meta as { sourceIdProp?: string | null } | undefined
+      const hasPages = pageCountOf(id) > 0
+      const full = opts.full || !st.fullSyncedAt || started - st.fullSyncedAt > FULL_REFRESH_EVERY_MS || !hasPages
+      const meta = lib.meta as { sourceIdProp?: string | null }
       const query = {
         editedAfter: full ? undefined : Math.max(0, (st.syncedAt ?? 0) - EDIT_SKEW_MS),
-        groupProp: groupProp.value ?? undefined,
+        groupProp: groupPropOf(id) ?? undefined,
         parentProp: st.shape?.parentProp ?? undefined,
         sourceIdProp: meta?.sourceIdProp ?? undefined,
       }
@@ -296,34 +386,39 @@ export const useLibrary = defineStore('library', () => {
       let cursor: string | undefined
       do {
         const res = await r.listPages(id, { ...query, cursor })
-        if (libraryId.value !== id) return // library switched mid-refresh
+        if (!libraryIds.value.includes(id)) return // library removed mid-refresh
         for (const rp of res.pages) {
           const key = pageKey(rp.externalId)
           seen.add(key)
           if (rp.archived) deletes.push(key)
-          else upserts.push(toPage(rp, pages.value.get(key)))
+          else upserts.push(toPage(rp, pages.value.get(key), id))
         }
         cursor = res.nextCursor
       } while (cursor)
       if (full) {
-        // Rows we hold that Notion no longer returns were deleted or un-shared.
-        for (const p of pages.value.values()) if (!p.nested && !seen.has(p.id)) deletes.push(p.id)
+        // Rows of this library we hold that Notion no longer returns were deleted or un-shared.
+        for (const p of pages.value.values()) if (p.libraryId === id && !p.nested && !seen.has(p.id)) deletes.push(p.id)
       }
       await applyChanges(upserts, deletes)
-      await saveLibraryState({ syncedAt: started, ...(full ? { fullSyncedAt: started } : {}) })
-      error.value = null
+      await saveLibraryState(id, { syncedAt: started, ...(full ? { fullSyncedAt: started } : {}) })
+      setMapEntry(errors, id, undefined)
       offline.value = false
     } catch (e) {
       if (isOfflineError(e)) offline.value = true
-      else error.value = e instanceof ProviderError && e.code === 'unauthorized' ? 'Notion connection expired. Reconnect in Settings.' : messageOf(e)
+      else {
+        const msg = e instanceof ProviderError && e.code === 'unauthorized' ? 'Notion connection expired. Reconnect in Settings.' : messageOf(e)
+        setMapEntry(errors, id, msg)
+      }
     } finally {
-      refreshing.value = false
+      const s = new Set(refreshingIds.value)
+      s.delete(id)
+      refreshingIds.value = s
     }
   }
 
-  async function setGroupProp(prop: string | null | undefined) {
-    await saveLibraryState({ groupProp: prop })
-    await refresh({ full: true }) // group values come from the provider
+  async function setGroupProp(id: string, prop: string | null | undefined) {
+    await saveLibraryState(id, { groupProp: prop })
+    await refresh({ full: true, libraryId: id }) // group values come from the provider
   }
 
   // ---------- Lazy children ----------
@@ -338,14 +433,16 @@ export const useLibrary = defineStore('library', () => {
       const kids = await reader().listChildren(page.externalId)
       const keep = new Set(kids.map((k) => pageKey(k.externalId)))
       const stale = [...pages.value.values()].filter((p) => p.nested && p.parentId === page.id && !keep.has(p.id)).map((p) => p.id)
-      const upserts = kids.filter((k) => !k.archived).map((k) => toPage(k, pages.value.get(pageKey(k.externalId)), { nested: true, group: null }))
+      const upserts = kids
+        .filter((k) => !k.archived)
+        .map((k) => toPage(k, pages.value.get(pageKey(k.externalId)), page.libraryId, { nested: true, group: null }))
       const relationKids = (childIndex.value.get(page.id) ?? []).some((p) => !p.nested)
       upserts.push({ ...page, hasChildren: upserts.length > 0 || relationKids, childrenLoadedAt: Date.now() })
       await applyChanges(upserts, stale)
     } catch (e) {
       if (isOfflineError(e)) offline.value = true
       else if (e instanceof ProviderError && e.code === 'not_found') await applyChanges([], [page.id])
-      else error.value = messageOf(e)
+      else setMapEntry(errors, page.libraryId, messageOf(e))
     } finally {
       loadingChildren.value.delete(page.id)
       triggerRef(loadingChildren)
@@ -415,7 +512,7 @@ export const useLibrary = defineStore('library', () => {
       const now = Date.now()
       const next: KnowledgeContent = {
         pageId: id,
-        libraryId: libraryId.value ?? undefined,
+        libraryId: prev?.libraryId ?? libraryId.value ?? undefined,
         title: res.page.title,
         icon: res.page.icon,
         url: res.page.url,
@@ -443,6 +540,50 @@ export const useLibrary = defineStore('library', () => {
     } finally {
       contentLoading.value = false
     }
+  }
+
+  // ---------- Page actions (sidebar ⋯ menu) ----------
+
+  function setTitleLocally(id: ID, title: string) {
+    const p = pages.value.get(id)
+    if (p) {
+      const next = new Map(pages.value)
+      next.set(id, { ...p, title })
+      pages.value = next
+      void db.knowledgePages.put({ ...p, title })
+    }
+    recent.value = recent.value.map((r) => (r.pageId === id ? { ...r, title } : r))
+    if (content.value?.pageId === id) content.value = { ...content.value, title }
+    void db.transaction('rw', db.knowledgeContent, async () => {
+      const c = await db.knowledgeContent.get(id)
+      if (c) await db.knowledgeContent.put({ ...c, title })
+    })
+  }
+
+  /** Rename in Notion; the sidebar updates at once and reverts if Notion refuses. */
+  async function renamePage(id: ID, title: string) {
+    const t = title.trim()
+    const before = pages.value.get(id)?.title ?? recent.value.find((r) => r.pageId === id)?.title
+    if (!t || t === before) return
+    setTitleLocally(id, t)
+    try {
+      await reader().renamePage(id.slice(PROVIDER_ID.length + 1), t)
+    } catch (e) {
+      if (before !== undefined) setTitleLocally(id, before)
+      throw new Error(`Couldn’t rename in Notion: ${messageOf(e)}`)
+    }
+  }
+
+  /** Move a page (and so its sub-pages) to Notion's trash, then drop it here. */
+  async function trashPage(id: ID) {
+    try {
+      await reader().trashPage(id.slice(PROVIDER_ID.length + 1))
+    } catch (e) {
+      if (!(e instanceof ProviderError && e.code === 'not_found')) throw new Error(`Couldn’t delete in Notion: ${messageOf(e)}`)
+    }
+    if (openPageId.value === id) closePage()
+    await applyChanges([], [id])
+    recent.value = recent.value.filter((r) => r.pageId !== id)
   }
 
   function reloadOpenPage() {
@@ -506,13 +647,16 @@ export const useLibrary = defineStore('library', () => {
     void refresh()
   }
 
-  // Switching library: show its cache at once, then refresh it.
-  watch(libraryId, async (id, prev) => {
-    if (id === prev || !ready.value) return
-    closePage()
-    await loadCache()
-    void refresh()
-  })
+  // A library added, removed or switched: show the cache at once, then refresh.
+  watch(
+    () => libraryIds.value.join(),
+    async (ids, prev) => {
+      if (ids === prev || !ready.value) return
+      if (openPageId.value && !pages.value.get(openPageId.value)) closePage()
+      await loadCache()
+      void refresh()
+    },
+  )
 
   return {
     pages,
@@ -523,13 +667,23 @@ export const useLibrary = defineStore('library', () => {
     expanded,
     loadingChildren,
     recentPages,
+    renamePage,
+    trashPage,
     openPageMeta,
     connected,
+    libraries,
     libraryId,
     libraryTitle,
+    libraryFor,
     libState,
+    libStateOf,
     groupProp,
+    groupPropOf,
     rootNodes,
+    rootNodesOf,
+    pageCountOf,
+    refreshingIds,
+    errors,
     openPageId,
     content,
     contentLoading,

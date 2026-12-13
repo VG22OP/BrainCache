@@ -80,6 +80,51 @@ export function extractText(
   return out.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * Case-insensitive plain-text search over one page's items. The page text is
+ * rebuilt with the same line-join rule as `extractText` (an item with hasEOL
+ * joins with a space, unless the line already ends in whitespace or a
+ * hyphen), so a phrase finds what a capture of that phrase would store.
+ * Returns caret positions; the caller turns them into rects.
+ */
+export function findInPage(page: number, items: PageTextItem[], rawQuery: string): { start: PdfPosition; end: PdfPosition }[] {
+  const q = rawQuery.trim().replace(/\u00a0/g, ' ').toLowerCase()
+  if (!q) return []
+  let hay = ''
+  const itemAt: number[] = []
+  const offAt: number[] = []
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    // joinLine over the seam between i-1 and i, matching extractText.
+    if (hay && items[i - 1].hasEOL && !/\S-$/.test(hay) && !/\s$/.test(hay)) {
+      hay += ' '
+      itemAt.push(-1) // synthetic space: never a match boundary (query is trimmed)
+      offAt.push(0)
+    }
+    for (let k = 0; k < it.str.length; k++) {
+      itemAt.push(i)
+      offAt.push(k)
+    }
+    hay += it.str
+  }
+  const hayL = hay.replace(/\u00a0/g, ' ').toLowerCase()
+  const out: { start: PdfPosition; end: PdfPosition }[] = []
+  let i = hayL.indexOf(q)
+  while (i !== -1) {
+    const e = i + q.length
+    const si = itemAt[i]
+    const ei = itemAt[e - 1]
+    if (si >= 0 && ei >= 0) {
+      out.push({
+        start: { page, item: si, offset: offAt[i] },
+        end: { page, item: ei, offset: offAt[e - 1] + 1 },
+      })
+    }
+    i = hayL.indexOf(q, e)
+  }
+  return out
+}
+
 function joinLine(text: string) {
   // A trailing hyphen stays as written; we don't guess whether it was a
   // line-break hyphen or a real one. Otherwise lines join with a space.

@@ -6,12 +6,17 @@ import { useWorkspace } from '../../stores/workspace'
 import { syncService } from '../../sync/syncService'
 import KnowledgeTreeNode from './KnowledgeTreeNode.vue'
 import KnowledgeIcon from './KnowledgeIcon.vue'
+import PageMenu from './PageMenu.vue'
+import { usePageActions } from './pageActions'
+import { readerMode } from '../../knowledge/readerMode'
+import { applyOrder, dropTarget, reorderable } from './manualOrder'
 
 const emit = defineEmits<{
   openPage: [id: string]
   openTopic: [id: string]
   openCanvas: []
   openSettings: []
+  peekPage: [id: string]
 }>()
 
 const lib = useLibrary()
@@ -32,14 +37,37 @@ watch(collapsed, (v) => {
   } catch {}
 })
 
+// Library sections (Books, Videos) fold away; remembered per library.
+function readFolded(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem('bc.libraryFolded') ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+const folded = ref(new Set(readFolded()))
+function toggleFold(id: string) {
+  const next = new Set(folded.value)
+  if (!next.delete(id)) next.add(id)
+  folded.value = next
+  try {
+    localStorage.setItem('bc.libraryFolded', JSON.stringify([...next]))
+  } catch {}
+}
+
 const query = ref('')
 const searchEl = ref<HTMLInputElement | null>(null)
 const results = computed(() => lib.search(query.value))
 
 // ---------- Topics ----------
 const topicList = computed(() =>
-  [...ws.topics.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+  applyOrder(
+    [...ws.topics.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+    'topics',
+    (t) => t.id,
+  ),
 )
+const topicDrag = reorderable('topics', () => topicList.value.map((t) => t.id))
 const creatingTopic = ref(false)
 const newTopicName = ref('')
 const newTopicEl = ref<HTMLInputElement | null>(null)
@@ -61,6 +89,94 @@ function cancelTopic() {
   creatingTopic.value = false
   newTopicName.value = ''
 }
+
+// ---------- Page actions in Recent ----------
+const pageActions = usePageActions()
+const recentDraft = ref('')
+const recentRenameEl = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
+watch(
+  () => (pageActions.renamingIn.value === 'recent' ? pageActions.renamingPageId.value : null),
+  async (id) => {
+    if (!id) return
+    recentDraft.value = lib.recentPages.find((r) => r.pageId === id)?.title ?? ''
+    await nextTick()
+    const el = Array.isArray(recentRenameEl.value) ? recentRenameEl.value[0] : recentRenameEl.value
+    el?.focus()
+    el?.select()
+  },
+)
+function isRenamingRecent(id: string) {
+  return pageActions.renamingIn.value === 'recent' && pageActions.renamingPageId.value === id
+}
+function commitRecentRename(id: string) {
+  if (isRenamingRecent(id)) void pageActions.commitRename(id, recentDraft.value)
+}
+
+// Shown even before the canvas list has loaded (e.g. after a hot reload).
+const canvasList = computed(() =>
+  applyOrder(ws.canvases?.length ? ws.canvases : ws.canvas ? [ws.canvas] : [], 'canvases', (c) => c.id),
+)
+const canvasDrag = reorderable('canvases', () => canvasList.value.map((c) => c.id))
+
+// Top level of each Books/Videos library, in the user's order.
+function orderedRoots(libId: string) {
+  return applyOrder(lib.rootNodesOf(libId), `books:${libId}`, (n) => lib.nodeKey(n))
+}
+function booksDrag(libId: string) {
+  return reorderable(`books:${libId}`, () => orderedRoots(libId).map((n) => lib.nodeKey(n)))
+}
+
+// ---------- Canvases ----------
+const creatingCanvas = ref(false)
+const newCanvasName = ref('')
+const newCanvasEl = ref<HTMLInputElement | null>(null)
+const renamingCanvas = ref<string | null>(null)
+const renameDraft = ref('')
+const renameEl = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
+
+async function beginCreateCanvas() {
+  creatingCanvas.value = true
+  await nextTick()
+  newCanvasEl.value?.focus()
+}
+async function commitCanvas() {
+  const name = newCanvasName.value.trim()
+  if (!name) return
+  creatingCanvas.value = false
+  newCanvasName.value = ''
+  await ws.createCanvas(name)
+  emit('openCanvas')
+}
+function cancelCanvas() {
+  creatingCanvas.value = false
+  newCanvasName.value = ''
+}
+async function openCanvasById(id: string) {
+  if (renamingCanvas.value === id) return
+  await ws.switchCanvas(id)
+  emit('openCanvas')
+}
+async function beginRenameCanvas(id: string, name: string) {
+  renamingCanvas.value = id
+  renameDraft.value = name
+  await nextTick()
+  const el = Array.isArray(renameEl.value) ? renameEl.value[0] : renameEl.value
+  el?.focus()
+  el?.select()
+}
+function commitRenameCanvas() {
+  if (renamingCanvas.value) ws.renameCanvas(renamingCanvas.value, renameDraft.value)
+  renamingCanvas.value = null
+}
+async function removeCanvas(id: string, name: string) {
+  const n = await ws.objectCount(id)
+  const what = n ? `its ${n} window${n === 1 ? '' : 's'}` : 'it'
+  if (!confirm(`Delete the canvas “${name}” and ${what}?
+
+Your PDFs, videos, highlights, notes and Notion pages are kept.`)) return
+  await ws.deleteCanvas(id)
+}
+const onCanvas = computed(() => (!lib.openPageId || readerMode.value === 'side') && !openTopicId.value)
 
 function topicCount(id: string) {
   return ws.capturesForTopic(id).length
@@ -88,11 +204,17 @@ const syncStatus = computed(() => {
 
 const state = computed(() => {
   if (!lib.connected) return 'disconnected'
-  if (!lib.libraryId) return 'no-library'
-  if (!lib.ready || (lib.refreshing && !lib.pages.size)) return 'loading'
-  if (!lib.pages.size) return lib.error || lib.offline ? 'unavailable' : 'empty'
+  if (!lib.libraries.length) return 'no-library'
   return 'ok'
 })
+
+/** State of one library's section; libraries load and fail independently. */
+function libraryState(id: string) {
+  const count = lib.pageCountOf(id)
+  if (!lib.ready || (lib.refreshingIds.has(id) && !count)) return 'loading'
+  if (!count) return lib.errors.get(id) || lib.offline ? 'unavailable' : 'empty'
+  return 'ok'
+}
 </script>
 
 <template>
@@ -109,7 +231,7 @@ const state = computed(() => {
       <button class="rail" title="Topics" @click="collapsed = false">
         <svg viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" /></svg>
       </button>
-      <button class="rail" :class="{ on: !lib.openPageId }" title="Canvas" @click="emit('openCanvas')">
+      <button class="rail" :class="{ on: onCanvas }" title="Canvas" @click="emit('openCanvas')">
         <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="6" rx="1" /><rect x="9" y="2" width="5" height="4" rx="1" /><rect x="9" y="8" width="5" height="6" rx="1" /><rect x="2" y="10" width="5" height="4" rx="1" /></svg>
       </button>
       <span class="spacer" />
@@ -154,45 +276,69 @@ const state = computed(() => {
         </section>
 
         <template v-else>
-          <section>
+          <section v-if="state !== 'ok'">
+            <h3><span class="lib-title">Library</span></h3>
+            <div v-if="state === 'disconnected'" class="empty">
+              <p>Connect Notion to browse your knowledge here.</p>
+              <button class="primary" @click="emit('openSettings')">Connect Notion</button>
+            </div>
+            <div v-else class="empty">
+              <p>No Knowledge Library selected.</p>
+              <button class="primary" @click="emit('openSettings')">Choose Library</button>
+            </div>
+          </section>
+
+          <!-- One section per Notion database: Books (PDF notes), Videos (YouTube notes). -->
+          <section v-for="l in lib.libraries" v-else :key="l.id">
             <h3>
-              <span class="lib-title">{{ lib.libraryTitle ?? 'Library' }}</span>
               <button
-                v-if="lib.libraryId"
+                class="lib-title"
+                :aria-expanded="!folded.has(l.id)"
+                :title="`${folded.has(l.id) ? 'Expand' : 'Collapse'} ${l.kind === 'videos' ? 'YouTube notes' : 'PDF notes'} · ${l.title}`"
+                @click="toggleFold(l.id)"
+              >
+                <svg class="fold" :class="{ open: !folded.has(l.id) }" viewBox="0 0 10 10"><path d="M3.5 2l3 3-3 3" /></svg>
+                <span class="lib-name">{{ l.title }}</span>
+                <small class="lib-kind">{{ l.kind === 'videos' ? 'Videos' : 'Books' }}</small>
+                <small v-if="folded.has(l.id) && lib.pageCountOf(l.id)" class="lib-count">{{ lib.pageCountOf(l.id) }}</small>
+              </button>
+              <button
                 class="icon-btn small"
-                :class="{ spinning: lib.refreshing }"
-                :title="lib.refreshing ? 'Refreshing…' : 'Refresh from Notion'"
-                :disabled="lib.refreshing"
-                @click="lib.refresh({ full: true })"
+                :class="{ spinning: lib.refreshingIds.has(l.id) }"
+                :title="lib.refreshingIds.has(l.id) ? 'Refreshing…' : `Refresh ${l.title} from Notion`"
+                :disabled="lib.refreshingIds.has(l.id)"
+                @click="lib.refresh({ full: true, libraryId: l.id })"
               >
                 <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" /></svg>
               </button>
             </h3>
 
-            <div v-if="state === 'disconnected'" class="empty">
-              <p>Connect Notion to browse your knowledge here.</p>
-              <button class="primary" @click="emit('openSettings')">Connect Notion</button>
-            </div>
-            <div v-else-if="state === 'no-library'" class="empty">
-              <p>No Knowledge Library selected.</p>
-              <button class="primary" @click="emit('openSettings')">Choose Library</button>
-            </div>
-            <ul v-else-if="state === 'loading'" class="skeleton" aria-label="Loading library">
-              <li v-for="i in 7" :key="i" :style="{ width: `calc(${50 + ((i * 37) % 35)}% - 42px)` }" />
+            <template v-if="folded.has(l.id)" />
+            <ul v-else-if="libraryState(l.id) === 'loading'" class="skeleton" :aria-label="`Loading ${l.title}`">
+              <li v-for="i in 4" :key="i" :style="{ width: `calc(${50 + ((i * 37) % 35)}% - 42px)` }" />
             </ul>
-            <div v-else-if="state === 'empty'" class="empty"><p>This library has no pages yet.</p></div>
-            <div v-else-if="state === 'unavailable'" class="empty">
-              <p>{{ lib.offline ? 'Offline, and this library isn’t cached yet.' : lib.error }}</p>
-              <button @click="lib.refresh({ full: true })">Retry</button>
+            <div v-else-if="libraryState(l.id) === 'empty'" class="empty">
+              <p>{{ l.kind === 'videos' ? 'No video notes yet. Store a moment while watching to start.' : 'This library has no pages yet.' }}</p>
+            </div>
+            <div v-else-if="libraryState(l.id) === 'unavailable'" class="empty">
+              <p>{{ lib.offline ? 'Offline, and this library isn’t cached yet.' : lib.errors.get(l.id) }}</p>
+              <button @click="lib.refresh({ full: true, libraryId: l.id })">Retry</button>
             </div>
             <ul v-else role="tree" class="tree">
               <KnowledgeTreeNode
-                v-for="n in lib.rootNodes"
+                v-for="n in orderedRoots(l.id)"
                 :key="lib.nodeKey(n)"
                 :node="n"
                 :depth="0"
                 :sync-status="syncStatus"
+                :class="{ 'drop-over': dropTarget === lib.nodeKey(n) }"
+                draggable="true"
+                @dragstart="booksDrag(l.id).dragStart(lib.nodeKey(n), $event)"
+                @dragover="booksDrag(l.id).dragOver(lib.nodeKey(n), $event)"
+                @drop="booksDrag(l.id).drop(lib.nodeKey(n), $event)"
+                @dragend="booksDrag(l.id).dragEnd()"
                 @open="emit('openPage', $event)"
+                @peek="emit('peekPage', $event)"
               />
             </ul>
           </section>
@@ -216,7 +362,16 @@ const state = computed(() => {
               <button type="submit" :disabled="!newTopicName.trim()">Add</button>
             </form>
             <ul v-if="topicList.length">
-              <li v-for="t in topicList" :key="t.id">
+              <li
+                v-for="t in topicList"
+                :key="t.id"
+                draggable="true"
+                :class="{ 'drop-over': dropTarget === t.id }"
+                @dragstart="topicDrag.dragStart(t.id, $event)"
+                @dragover="topicDrag.dragOver(t.id, $event)"
+                @drop="topicDrag.drop(t.id, $event)"
+                @dragend="topicDrag.dragEnd()"
+              >
                 <div class="row" :class="{ active: openTopicId === t.id }" @click="emit('openTopic', t.id)">
                   <svg class="glyph" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" /></svg>
                   <span class="label">{{ t.name }}</span>
@@ -231,20 +386,101 @@ const state = computed(() => {
             <h3>Recent</h3>
             <ul>
               <li v-for="r in lib.recentPages" :key="r.pageId">
-                <div class="row" :class="{ active: lib.openPageId === r.pageId }" @click="emit('openPage', r.pageId)">
+                <div
+                  class="row has-menu"
+                  :class="{ active: lib.openPageId === r.pageId }"
+                  @click="!isRenamingRecent(r.pageId) && emit('openPage', r.pageId)"
+                  @dblclick="!isRenamingRecent(r.pageId) && emit('peekPage', r.pageId)"
+                >
                   <KnowledgeIcon :icon="r.icon" kind="page" />
-                  <span class="label">{{ r.title }}</span>
+                  <input
+                    v-if="isRenamingRecent(r.pageId)"
+                    ref="recentRenameEl"
+                    v-model="recentDraft"
+                    class="rename"
+                    aria-label="Page title"
+                    @click.stop
+                    @keydown.enter.prevent="commitRecentRename(r.pageId)"
+                    @keydown.esc.stop="pageActions.cancelRename()"
+                    @blur="commitRecentRename(r.pageId)"
+                  />
+                  <span v-else class="label">{{ r.title }}</span>
+                  <PageMenu
+                    v-if="!isRenamingRecent(r.pageId)"
+                    :url="lib.pages.get(r.pageId)?.url"
+                    @rename="pageActions.startRename(r.pageId, 'recent')"
+                    @delete="pageActions.deletePage(r.pageId, r.title)"
+                  />
                 </div>
               </li>
             </ul>
           </section>
 
           <section>
-            <h3>Canvas</h3>
-            <div class="row" :class="{ active: !lib.openPageId }" @click="emit('openCanvas')">
-              <svg class="glyph" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="6" rx="1" /><rect x="9" y="2" width="5" height="4" rx="1" /><rect x="9" y="8" width="5" height="6" rx="1" /><rect x="2" y="10" width="5" height="4" rx="1" /></svg>
-              <span class="label">{{ ws.canvas?.name ?? 'Canvas' }}</span>
-            </div>
+            <h3>
+              Canvases
+              <button class="icon-btn small" title="New canvas" @click="beginCreateCanvas">
+                <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
+              </button>
+            </h3>
+            <form v-if="creatingCanvas" class="topic-new" @submit.prevent="commitCanvas">
+              <input
+                ref="newCanvasEl"
+                v-model="newCanvasName"
+                type="text"
+                placeholder="Canvas name"
+                aria-label="New canvas name"
+                @keydown.esc="cancelCanvas"
+              />
+              <button type="submit" :disabled="!newCanvasName.trim()">Add</button>
+            </form>
+            <ul>
+              <li
+                v-for="c in canvasList"
+                :key="c.id"
+                :draggable="renamingCanvas !== c.id"
+                :class="{ 'drop-over': dropTarget === c.id }"
+                @dragstart="canvasDrag.dragStart(c.id, $event)"
+                @dragover="canvasDrag.dragOver(c.id, $event)"
+                @drop="canvasDrag.drop(c.id, $event)"
+                @dragend="canvasDrag.dragEnd()"
+              >
+                <div
+                  class="row canvas-row"
+                  :class="{ active: onCanvas && ws.canvas?.id === c.id, current: ws.canvas?.id === c.id }"
+                  :title="ws.canvas?.id === c.id ? 'Current canvas · double-click to rename' : `Switch to ${c.name}`"
+                  @click="openCanvasById(c.id)"
+                  @dblclick="beginRenameCanvas(c.id, c.name)"
+                >
+                  <svg class="glyph" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="6" rx="1" /><rect x="9" y="2" width="5" height="4" rx="1" /><rect x="9" y="8" width="5" height="6" rx="1" /><rect x="2" y="10" width="5" height="4" rx="1" /></svg>
+                  <input
+                    v-if="renamingCanvas === c.id"
+                    ref="renameEl"
+                    v-model="renameDraft"
+                    class="rename"
+                    aria-label="Canvas name"
+                    @click.stop
+                    @keydown.enter="commitRenameCanvas"
+                    @keydown.esc="renamingCanvas = null"
+                    @blur="commitRenameCanvas"
+                  />
+                  <span v-else class="label">{{ c.name }}</span>
+                  <span v-if="renamingCanvas !== c.id" class="row-actions">
+                    <button class="icon-btn small" title="Rename" @click.stop="beginRenameCanvas(c.id, c.name)">
+                      <svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
+                    </button>
+                    <button
+                      v-if="ws.canvases.length > 1"
+                      class="icon-btn small"
+                      title="Delete canvas"
+                      @click.stop="removeCanvas(c.id, c.name)"
+                    >
+                      <svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" /></svg>
+                    </button>
+                  </span>
+                </div>
+              </li>
+            </ul>
           </section>
         </template>
       </nav>
@@ -445,14 +681,70 @@ h3 {
   text-transform: uppercase;
 }
 .lib-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 22px;
+  margin-left: -6px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.lib-title:hover {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.lib-name {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.fold {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--duration-fast, 120ms) ease;
+}
+.fold.open {
+  transform: rotate(90deg);
+}
+.lib-count {
+  flex: none;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.lib-kind {
+  flex: none;
+  margin-left: 2px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
 }
 ul {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+/* Drop indicator for drag-to-reorder: a line above the row being dropped on. */
+.drop-over {
+  box-shadow: inset 0 2px 0 0 var(--accent);
 }
 .row {
   display: flex;
@@ -495,6 +787,32 @@ ul {
   font-size: 10.5px;
   line-height: 16px;
   text-align: center;
+}
+.row-actions {
+  display: none;
+  flex: none;
+  gap: 1px;
+  margin-right: -4px;
+}
+.canvas-row:hover .row-actions {
+  display: flex;
+}
+.canvas-row.current:not(.active) .glyph {
+  opacity: 1;
+  color: var(--accent);
+}
+.rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
 }
 .topic-new {
   display: flex;

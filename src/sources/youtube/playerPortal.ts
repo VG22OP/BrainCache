@@ -53,6 +53,8 @@ function sync() {
   const writes: Array<() => void> = []
 
   for (const p of players.values()) {
+    // Full screen: the browser sizes the host; don't hide or move it.
+    if (document.fullscreenElement === p.host) continue
     const rect = p.placeholder.getBoundingClientRect()
     const frame = p.placeholder.closest<HTMLElement>('.frame')
     const z = frame ? parseInt(frame.style.zIndex, 10) || 1 : 1

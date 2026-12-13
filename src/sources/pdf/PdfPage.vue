@@ -20,6 +20,8 @@ const props = defineProps<{
   /** Saved captures on this page, with their ids so they can be deleted. */
   highlights: { id: string; rect: NormRect }[]
   flashRects: NormRect[]
+  /** Find-in-document matches; `active` marks the one the reader is on. */
+  searchRects: { rect: NormRect; active: boolean }[]
   anchor: PdfPosition | null
   /** Show delete buttons on saved highlights (Notes Mode). */
   deletable: boolean
@@ -461,6 +463,13 @@ const pct = (r: NormRect) => ({
         :style="pct(h.rect)"
       />
       <div v-for="(r, i) in flashRects" :key="'f' + i" class="mark mark--flash" :style="pct(r)" />
+      <div
+        v-for="(r, i) in searchRects"
+        :key="'s' + i"
+        class="mark mark--search"
+        :class="{ 'is-active': r.active }"
+        :style="pct(r.rect)"
+      />
     </div>
     <div ref="textHost" class="pdf-page__text" />
     <div v-if="deletable && deleteButton" class="pdf-page__deletes">
@@ -528,6 +537,14 @@ const pct = (r: NormRect) => ({
 .mark--flash {
   background: var(--capture-flash);
   animation: flash 1.2s ease-out forwards;
+}
+/* Find-in-document matches: amber, distinct from golden saved captures. */
+.mark--search {
+  background: rgb(255 152 0 / 0.35);
+}
+.mark--search.is-active {
+  background: rgb(255 152 0 / 0.55);
+  box-shadow: 0 0 0 1px rgb(255 152 0 / 0.75);
 }
 .pdf-page__deletes {
   position: absolute;

@@ -11,11 +11,22 @@ const emit = defineEmits<{
   'zoom-out': []
   reset: []
   'fit-width': []
+  find: []
 }>()
 </script>
 
 <template>
   <div class="zoom" role="toolbar" aria-label="PDF zoom">
+    <button
+      type="button"
+      class="zoom__fit"
+      title="Find in document (Ctrl+F)"
+      aria-label="Find in document"
+      @click="emit('find')"
+    >
+      Find
+    </button>
+    <span class="zoom__sep" aria-hidden="true" />
     <button
       type="button"
       class="zoom__btn"

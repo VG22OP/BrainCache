@@ -169,4 +169,12 @@ export const notionProvider: ExternalKnowledgeProvider & KnowledgeReader = {
   async getBlockChildren(blockId) {
     return (await api<{ results: KnowledgeBlock[] }>(`/blocks/${enc(blockId)}/children`)).results
   },
+
+  async renamePage(pageExternalId, title) {
+    await api(`/pages/${enc(pageExternalId)}`, { method: 'PATCH', body: JSON.stringify({ title }) })
+  },
+
+  async trashPage(pageExternalId) {
+    await api(`/pages/${enc(pageExternalId)}`, { method: 'DELETE' })
+  },
 }

@@ -25,7 +25,6 @@ import {
 } from './transcript'
 import { cleanTranscript } from './cleanTranscript'
 import { resolveSelection, type DomPosition, type YtPosition } from './selection'
-import { momentQueue } from './momentQueue'
 import { deleteSummary, generateSummary, getCachedSummary, isSummaryStale } from './summary'
 import { loadYouTubeApi, type YTNamespace, type YTPlayer } from './player'
 import { createPlayerHost, removePlayerHost } from './playerPortal'
@@ -57,6 +56,8 @@ const videoUrl = computed(() =>
 // portal reads its rect every frame and positions the host on top of it.
 const playerStage = ref<HTMLElement | null>(null)
 let playerHost: HTMLElement | null = null
+/** The portal host, reactive, so the full-screen overlay can teleport into it. */
+const playerHostEl = shallowRef<HTMLElement | null>(null)
 let playerGeneration = 0
 const player = shallowRef<YTPlayer | null>(null)
 const ready = ref(false)
@@ -116,6 +117,7 @@ function playerErrorMessage(code: number) {
 function mountPlayerHost() {
   playerGeneration++
   playerHost = playerStage.value ? createPlayerHost(props.object.id, playerStage.value) : null
+  playerHostEl.value = playerHost
   return playerHost
 }
 
@@ -133,7 +135,7 @@ async function createPlayer() {
     host.appendChild(mountTarget)
     player.value = new yt.Player(mountTarget, {
       videoId: videoId.value,
-      playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
+      playerVars: { rel: 0, modestbranding: 1, playsinline: 1, fs: 0 },
       events: {
         onReady: (e) => {
           ready.value = true
@@ -501,8 +503,7 @@ async function saveSummary() {
 function showCaptureToast(capture: Capture, tappedAt?: number) {
   const at = formatTime(tappedAt ?? (capture.locator.kind === 'youtube' ? capture.locator.startTime : 0))
   const label = capture.captureMode === 'selection' ? 'Selection saved' : 'Moment saved'
-  const note = capture.processing ? ' · finding the point…' : ''
-  momentToast.value = { text: `${label} · ${at}${note}`, captureId: capture.id }
+  momentToast.value = { text: `${label} · ${at}`, captureId: capture.id }
   clearTimeout(momentTimer)
   momentTimer = window.setTimeout(() => (momentToast.value = null), 6000)
 }
@@ -535,10 +536,9 @@ watch(lookback, (v) => {
 })
 
 /**
- * One tap: save the last `lookback` seconds as a moment, instantly. The point
- * made in that window is worked out in the background (momentQueue): from the
- * transcript when there is one, otherwise by Gemini watching just that clip.
- * It reaches Notion once processed, or as a bookmark if processing can't run.
+ * One tap (or S): save the last `lookback` seconds as a moment. Saving never
+ * waits on AI or the transcript; the moment syncs to Notion right away as a
+ * bookmark. Finding the point in it is a separate step, done later.
  */
 async function storeMoment() {
   if (!ws.canvas || !source.value) return
@@ -575,15 +575,58 @@ async function storeMoment() {
       ...(first >= 0 ? { startSegment: first } : {}),
       ...(last >= 0 ? { endSegment: last } : {}),
     },
-    processing: { status: 'pending', attempts: 0, nextAttemptAt: now, updatedAt: now },
     canvasId: ws.canvas.id,
     ...(source.value.knowledgePageId ? { knowledgePageId: source.value.knowledgePageId } : {}),
     createdAt: now,
   }
   const ok = await saveCapture(capture, { noteCard: false })
   if (!ok) return
-  momentQueue.add(capture.id)
   showCaptureToast(capture, t)
+}
+
+// S saves a moment while this video is the frontmost window, so it works
+// without clicking the button. Typing in a field is never intercepted.
+function isFrontmost() {
+  let top = -Infinity
+  for (const o of ws.objects.values()) top = Math.max(top, o.z)
+  return props.object.z >= top
+}
+// Clicking the player hands keyboard focus to the YouTube iframe, and keys
+// pressed there never reach this page. Take focus back so S keeps working.
+function reclaimFocus() {
+  setTimeout(() => {
+    if (document.activeElement instanceof HTMLIFrameElement) document.activeElement.blur()
+  }, 0)
+}
+function onStoreKey(e: KeyboardEvent) {
+  const key = e.key.toLowerCase()
+  if ((key !== 's' && key !== 'f') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return
+  // In full screen only this video is visible, so it gets the keys.
+  if (!hostFullscreen.value && (!isFrontmost() || !ready.value)) return
+  e.preventDefault()
+  if (key === 'f') void toggleFullscreen()
+  else if (ready.value) void storeMoment()
+}
+
+// ---------- Full screen ----------
+// BrainCache's own full screen instead of YouTube's (turned off with fs: 0):
+// the portal host goes full screen, so Store moment and its toast stay on
+// screen over the video, and S keeps working. Named `hostFullscreen` so it
+// never shadows the `fullscreen` prop: the prop is the window's maximized
+// state and owns the bar, the research panel and the yt--full layout.
+const hostFullscreen = ref(false)
+function onFullscreenChange() {
+  hostFullscreen.value = !!playerHost && document.fullscreenElement === playerHost
+  if (hostFullscreen.value) reclaimFocus()
+}
+async function toggleFullscreen() {
+  try {
+    if (hostFullscreen.value) await document.exitFullscreen()
+    else await playerHost?.requestFullscreen()
+  } catch {
+    /* refused (e.g. not from a click or key press) */
+  }
 }
 
 // ---------- Save selection ----------
@@ -740,8 +783,15 @@ onMounted(() => {
   mountPlayerHost()
   void createPlayer()
   void loadTranscriptData()
+  window.addEventListener('keydown', onStoreKey)
+  window.addEventListener('blur', reclaimFocus)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 onBeforeUnmount(() => {
+  if (hostFullscreen.value) void document.exitFullscreen().catch(() => {})
+  window.removeEventListener('keydown', onStoreKey)
+  window.removeEventListener('blur', reclaimFocus)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   clearTimeout(momentTimer)
   destroyPlayer()
   removePlayerHost(props.object.id)
@@ -786,11 +836,16 @@ onBeforeUnmount(() => {
             <option v-for="s in LOOKBACK_CHOICES" :key="s" :value="s">{{ s }}s</option>
           </select>
         </label>
-        <button class="yt__btn yt__btn--primary" :disabled="!ready" @click="storeMoment">
+        <button class="yt__btn yt__btn--primary" :disabled="!ready" title="Store moment (S)" @click="storeMoment">
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <path d="M3 1.5h6v9L6 8.2 3 10.5z" />
           </svg>
-          Store moment
+          Store moment <kbd class="yt__kbd">S</kbd>
+        </button>
+        <button class="yt__btn yt__btn--icon" :disabled="!ready" title="Full screen (F)" aria-label="Full screen" @click="toggleFullscreen">
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <path d="M1.5 4.5v-3h3M7.5 1.5h3v3M10.5 7.5v3h-3M4.5 10.5h-3v-3" />
+          </svg>
         </button>
         <button class="yt__btn" @click="openInsights">
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
@@ -897,8 +952,19 @@ onBeforeUnmount(() => {
       </Transition>
     </aside>
 
+    <Teleport v-if="hostFullscreen && playerHostEl" :to="playerHostEl">
+      <div class="yt__fs">
+        <div v-if="momentToast" class="yt__fs-toast" role="status">
+          <span>{{ momentToast.text }}</span>
+          <button @click="undoMoment">Undo</button>
+        </div>
+        <button class="yt__fs-btn yt__fs-btn--primary" @click="storeMoment">Store moment <kbd>S</kbd></button>
+        <button class="yt__fs-btn" title="Exit full screen (Esc)" @click="toggleFullscreen">Exit <kbd>Esc</kbd></button>
+      </div>
+    </Teleport>
+
     <Transition name="yt-toast">
-      <div v-if="momentToast" class="yt__toast" role="status">
+      <div v-if="momentToast && !hostFullscreen" class="yt__toast" role="status">
         <span>{{ momentToast.text }}</span>
         <button @click="undoMoment">Undo</button>
       </div>
@@ -1084,6 +1150,14 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   color: var(--accent);
 }
+.yt__kbd {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  font: 600 10px/14px ui-monospace, Consolas, monospace;
+  opacity: 0.7;
+}
 .yt__btn--primary {
   border-color: var(--accent);
   background: var(--accent);
@@ -1092,6 +1166,63 @@ onBeforeUnmount(() => {
 .yt__btn--primary:hover {
   background: var(--accent-strong);
   color: var(--accent-text);
+}
+.yt__btn--icon {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+/* Over the video in full screen (teleported into the portal host). */
+.yt__fs {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+.yt__fs:hover,
+.yt__fs:has(.yt__fs-toast) {
+  opacity: 1;
+}
+.yt__fs-btn,
+.yt__fs-toast {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9px;
+  background: rgba(20, 20, 24, 0.82);
+  color: #fff;
+  font: 500 13px/32px system-ui, sans-serif;
+  backdrop-filter: blur(6px);
+}
+.yt__fs-btn {
+  cursor: pointer;
+}
+.yt__fs-btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.yt__fs-btn kbd {
+  margin-left: 6px;
+  opacity: 0.7;
+  font: inherit;
+  font-size: 11px;
+}
+.yt__fs-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.yt__fs-toast button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 .yt__toast {
   position: absolute;

@@ -224,3 +224,8 @@ button:disabled {
   height: 100%;
   border: 0;
 }
+
+.player-portal__host:fullscreen {
+  border-radius: 0 !important;
+  background: #000;
+}

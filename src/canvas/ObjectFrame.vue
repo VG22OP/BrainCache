@@ -104,8 +104,9 @@ function startManipulation(e: PointerEvent, kind: 'drag' | 'resize') {
   e.preventDefault()
   e.stopPropagation()
   const el = e.currentTarget as HTMLElement
-  el.setPointerCapture(e.pointerId)
   ws.bringToFront(props.object.id)
+  ws.select(props.object.id)
+  el.setPointerCapture(e.pointerId)
   const start = { cx: e.clientX, cy: e.clientY, ...props.object }
   const min = def.value.minSize
   let raf = 0
@@ -220,6 +221,11 @@ const contentObject = computed<CanvasObject>(() => {
   return { ...props.object, w: size.w, h: size.h - HEADER_H } as CanvasObject
 })
 
+function onFramePointerDown() {
+  ws.bringToFront(props.object.id)
+  ws.select(props.object.id)
+}
+
 function onClose() {
   ws.removeObject(props.object.id)
 }
@@ -238,12 +244,11 @@ function onClose() {
         'is-materializing': materializing && !maximized,
         'is-scan-up': scanUp,
         'is-maximized': maximized && object.type !== 'youtube',
-        'is-maximized-in-world': maximized && object.type === 'youtube',
-      },
+        'is-maximized-in-world': maximized && object.type === 'youtube',      },
     ]"
     :style="style"
     :data-object-id="object.id"
-    @pointerdown="ws.bringToFront(object.id)"
+    @pointerdown="onFramePointerDown"
     @animationend="onAnimationEnd"
   >
     <header class="frame__header" @pointerdown="startManipulation($event, 'drag')" @dblclick="toggleMaximize">
@@ -254,7 +259,7 @@ function onClose() {
         v-if="maximized && (object.type === 'pdf' || object.type === 'youtube')"
         class="frame__notes"
         :class="{ on: notes.enabled }"
-        title="Notes Mode (N)"
+        :title="object.type === 'pdf' ? 'Notes Mode (N): click where a passage starts, Shift-click where it ends. Or select text and press S.' : 'Notes Mode (N)'"
         @pointerdown.stop
         @dblclick.stop
         @click="notes.setEnabled(!notes.enabled)"

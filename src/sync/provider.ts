@@ -126,6 +126,9 @@ export interface KnowledgeReader {
   listChildren(pageExternalId: string): Promise<RemotePage[]>
   getPage(pageExternalId: string): Promise<{ page: RemotePage; blocks: KnowledgeBlock[]; truncated: boolean }>
   getBlockChildren(blockId: string): Promise<KnowledgeBlock[]>
+  renamePage(pageExternalId: string, title: string): Promise<void>
+  /** Move to the provider's trash (restorable there). */
+  trashPage(pageExternalId: string): Promise<void>
 }
 
 export function isKnowledgeReader(p: object): p is KnowledgeReader {

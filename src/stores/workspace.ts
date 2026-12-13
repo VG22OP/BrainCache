@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { markRaw, ref, shallowReactive, toRaw } from 'vue'
+import { markRaw, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import { db } from '../knowledge/db'
 import {
   newId,
@@ -39,7 +39,15 @@ export const useWorkspace = defineStore('workspace', () => {
   const thoughts = shallowReactive(new Map<ID, PersonalThought>())
   const thoughtVersions = shallowReactive(new Map<string, ThoughtVersion>())
   const error = ref<string | null>(null)
+  /** The window last clicked; Delete removes it. Not persisted. */
+  const selectedId = ref<ID | null>(null)
+  /** The window just removed, so the app can offer Undo. */
+  const lastRemoved = shallowRef<CanvasObject | null>(null)
   let topZ = 0
+
+  function select(id: ID | null) {
+    selectedId.value = id
+  }
 
   function reportError(message: string, e: unknown) {
     console.error(message, e)
@@ -50,38 +58,136 @@ export const useWorkspace = defineStore('workspace', () => {
     p.catch((e) => reportError(message, e))
   }
 
+  const ACTIVE_KEY = 'bc.activeCanvas'
+  /** Every canvas, oldest first. Objects belong to one; sources, captures and topics are shared. */
+  const canvases = ref<Canvas[]>([])
+
+  function blankCanvas(id: ID, name: string): Canvas {
+    const now = Date.now()
+    return { id, name, camera: { x: 0, y: 0, zoom: 1 }, createdAt: now, updatedAt: now }
+  }
+
   async function load() {
-    let c = await db.canvases.get(DEFAULT_CANVAS_ID)
-    if (!c) {
-      c = {
-        id: DEFAULT_CANVAS_ID,
-        name: 'My workspace',
-        camera: { x: 0, y: 0, zoom: 1 },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }
+    let all = await db.canvases.toArray()
+    if (!all.length) {
+      const c = blankCanvas(DEFAULT_CANVAS_ID, 'My workspace')
       await db.canvases.put(c)
+      all = [c]
     }
-    canvas.value = c
+    canvases.value = all.sort((a, b) => a.createdAt - b.createdAt)
+    let activeId: string | null = null
+    try {
+      activeId = localStorage.getItem(ACTIVE_KEY)
+    } catch {}
+    const c = canvases.value.find((x) => x.id === activeId) ?? canvases.value[0]
     const [objs, srcs, caps, tps, links, ths, vers] = await Promise.all([
       db.objects.where('canvasId').equals(c.id).toArray(),
       db.sources.toArray(),
-      db.captures.where('canvasId').equals(c.id).toArray(),
+      // Captures are knowledge, not layout: every canvas sees all of them.
+      db.captures.toArray(),
       db.topics.toArray(),
       db.captureTopics.toArray(),
       db.personalThoughts.toArray(),
       db.thoughtVersions.toArray(),
     ])
-    for (const o of objs) {
-      objects.set(o.id, o)
-      topZ = Math.max(topZ, o.z)
-    }
+    canvas.value = c
+    setObjects(objs)
     for (const s of srcs) sources.set(s.id, s)
     for (const cap of caps) captures.set(cap.id, cap)
     for (const t of tps) topics.set(t.id, t)
     for (const link of links) captureTopics.set(link.id, link)
     for (const th of ths) thoughts.set(th.id, th)
     for (const v of vers) thoughtVersions.set(v.id, v)
+  }
+
+  function setObjects(objs: CanvasObject[]) {
+    objects.clear()
+    topZ = 0
+    for (const o of objs) {
+      objects.set(o.id, o)
+      topZ = Math.max(topZ, o.z)
+    }
+    selectedId.value = null
+    lastRemoved.value = null
+  }
+
+  function rememberActive(id: ID) {
+    try {
+      localStorage.setItem(ACTIVE_KEY, id)
+    } catch {}
+  }
+
+  /** Show another canvas. Its windows load; the camera is restored by the app. */
+  async function switchCanvas(id: ID) {
+    if (canvas.value?.id === id) return
+    const c = canvases.value.find((x) => x.id === id)
+    if (!c) return
+    flushCamera()
+    const objs = await db.objects.where('canvasId').equals(id).toArray()
+    canvas.value = c
+    setObjects(objs)
+    rememberActive(id)
+  }
+
+  async function createCanvas(name: string) {
+    const c = blankCanvas(newId(), name.trim() || 'Untitled canvas')
+    canvases.value = [...canvases.value, c]
+    await db.canvases.put(c).catch((e) => reportError('Could not create canvas', e))
+    await switchCanvas(c.id)
+    return c
+  }
+
+  function renameCanvas(id: ID, name: string) {
+    const trimmed = name.trim()
+    const c = canvases.value.find((x) => x.id === id)
+    if (!c || !trimmed || trimmed === c.name) return
+    const n: Canvas = { ...toRaw(c), name: trimmed, updatedAt: Date.now() }
+    canvases.value = canvases.value.map((x) => (x.id === id ? n : x))
+    if (canvas.value?.id === id) canvas.value = { ...n, camera: canvas.value.camera }
+    persist(db.canvases.update(id, { name: trimmed, updatedAt: n.updatedAt }), 'Could not rename canvas')
+  }
+
+  /**
+   * Delete a canvas and its windows. Sources, captures (highlights, notes,
+   * Notion copies) and topics are kept; note cards just lose their place.
+   */
+  async function deleteCanvas(id: ID) {
+    if (canvases.value.length <= 1) return
+    if (canvas.value?.id === id) {
+      const next = canvases.value.find((x) => x.id !== id)!
+      await switchCanvas(next.id)
+    }
+    canvases.value = canvases.value.filter((x) => x.id !== id)
+    const removed = await db.objects.where('canvasId').equals(id).toArray()
+    const ids = new Set(removed.map((o) => o.id))
+    const detached: Capture[] = []
+    for (const cap of captures.values()) {
+      if (cap.canvasObjectId && ids.has(cap.canvasObjectId)) {
+        const d = { ...cap, canvasObjectId: undefined }
+        captures.set(d.id, d)
+        detached.push(d)
+      }
+    }
+    await db
+      .transaction('rw', db.canvases, db.objects, db.captures, async () => {
+        await db.objects.bulkDelete([...ids])
+        if (detached.length) await db.captures.bulkPut(detached)
+        await db.canvases.delete(id)
+      })
+      .catch((e) => reportError('Could not delete canvas', e))
+  }
+
+  /** Another canvas that has a window for this source, if any. */
+  async function findSourceCanvas(sourceId: ID): Promise<ID | undefined> {
+    const current = canvas.value?.id
+    const hit = await db.objects
+      .filter((o) => o.canvasId !== current && (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === sourceId)
+      .first()
+    return hit?.canvasId
+  }
+
+  async function objectCount(id: ID) {
+    return canvas.value?.id === id ? objects.size : db.objects.where('canvasId').equals(id).count()
   }
 
   // Objects are replaced (not mutated) so shallowReactive consumers re-render.
@@ -120,8 +226,18 @@ export const useWorkspace = defineStore('workspace', () => {
     // Plain object: IndexedDB can't clone Vue's reactive proxies.
     const snapshot: Canvas = { ...toRaw(canvas.value), camera: { x: cam.x, y: cam.y, zoom: cam.zoom }, updatedAt: Date.now() }
     canvas.value = snapshot
+    pendingCamera = snapshot
     clearTimeout(cameraTimer)
-    cameraTimer = window.setTimeout(() => persist(db.canvases.put(snapshot), 'Could not save view'), 400)
+    cameraTimer = window.setTimeout(flushCamera, 400)
+  }
+  let pendingCamera: Canvas | null = null
+  function flushCamera() {
+    clearTimeout(cameraTimer)
+    const snap = pendingCamera
+    pendingCamera = null
+    if (!snap) return
+    canvases.value = canvases.value.map((x) => (x.id === snap.id ? { ...x, camera: snap.camera } : x))
+    persist(db.canvases.update(snap.id, { camera: snap.camera, updatedAt: snap.updatedAt }), 'Could not save view')
   }
 
   /** Add a canvas window for a PDF source that is already stored locally. */
@@ -309,6 +425,8 @@ export const useWorkspace = defineStore('workspace', () => {
     const o = objects.get(id)
     if (!o) return
     objects.delete(id)
+    if (selectedId.value === id) selectedId.value = null
+    lastRemoved.value = o
     const capture = o.type === 'note' && o.data.captureId ? captures.get(o.data.captureId) : undefined
     const detached = capture ? { ...capture, canvasObjectId: undefined } : undefined
     if (detached) captures.set(detached.id, detached)
@@ -318,6 +436,26 @@ export const useWorkspace = defineStore('workspace', () => {
         if (detached) await db.captures.put(detached)
       }),
       'Could not delete object',
+    )
+  }
+
+  /** Undo for removeObject: put the window back and re-link its capture. */
+  function restoreObject(removed: CanvasObject) {
+    // Plain object: a reactive proxy can't be stored in IndexedDB.
+    const o = structuredClone(toRaw(removed))
+    if (lastRemoved.value?.id === o.id) lastRemoved.value = null
+    if (objects.has(o.id)) return
+    objects.set(o.id, o)
+    topZ = Math.max(topZ, o.z)
+    const capture = o.type === 'note' && o.data.captureId ? captures.get(o.data.captureId) : undefined
+    const relinked = capture && !capture.canvasObjectId ? { ...capture, canvasObjectId: o.id } : undefined
+    if (relinked) captures.set(relinked.id, relinked)
+    persist(
+      db.transaction('rw', db.objects, db.captures, async () => {
+        await db.objects.put(o)
+        if (relinked) await db.captures.put(relinked)
+      }),
+      'Could not restore object',
     )
   }
 
@@ -612,6 +750,17 @@ export const useWorkspace = defineStore('workspace', () => {
     rollbackCapture,
     deleteCapture,
     removeObject,
+    restoreObject,
+    selectedId,
+    select,
+    canvases,
+    switchCanvas,
+    createCanvas,
+    renameCanvas,
+    deleteCanvas,
+    objectCount,
+    findSourceCanvas,
+    lastRemoved,
     setSourceLastPage,
     setSourceKnowledgePage,
     setCaptureKnowledgePage,

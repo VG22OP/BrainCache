@@ -6,6 +6,7 @@ import { syncService } from '../../sync/syncService'
 import { formatTime } from './url'
 import { paragraphAtTime, segmentIndexAtTime } from './playback'
 import type { DomPosition } from './selection'
+import { openAiSettings, useAiStatus } from '../../ui/aiStatus'
 
 const props = defineProps<{
   transcript: YouTubeTranscript | null
@@ -172,6 +173,16 @@ const aiTranscript = computed(() => props.transcript?.source === 'ai')
  * (captions, then Gemini) is the primary path, so Retry leads; manual import
  * reads as the fallback it now is.
  */
+// Automatic transcripts need Gemini (it watches the video); a text-only key like Groq can't.
+const aiStatus = useAiStatus()
+const geminiProblem = computed(() => {
+  const g = aiStatus.value?.gemini
+  if (!g) return null
+  if (!g.configured) return 'Automatic transcripts need a Gemini API key, and none is set.'
+  if (g.keyLooksValid === false) return 'Automatic transcripts need a Gemini API key. The one set now isn’t valid (Gemini keys start with “AIza”).'
+  return null
+})
+
 const unavailable = computed(() => {
   const status = props.transcript && props.transcript.status !== 'ok' ? props.transcript.status : null
   const aiFailed = !!props.aiError
@@ -360,6 +371,15 @@ function delay(i: number) {
       <span class="tp__state-icon" aria-hidden="true">!</span>
       <strong>{{ unavailable.title }}</strong>
       <p>{{ unavailable.lead }}</p>
+      <div v-if="geminiProblem" class="tp__keynote">
+        <p>
+          {{ geminiProblem }}
+          <template v-if="aiStatus?.text.configured">
+            Your {{ aiStatus.text.provider }} key works for Store moment, Summary and Reflect, but it can’t watch videos, so it can’t make a transcript.
+          </template>
+        </p>
+        <button class="tp__primary" @click="openAiSettings">Add Gemini key</button>
+      </div>
       <ol v-if="unavailable.steps" class="tp__steps">
         <li>Open the video on YouTube (button below).</li>
         <li>Expand the description, or click “⋯” under the player.</li>
@@ -368,7 +388,7 @@ function delay(i: number) {
         <li>Come back here and paste it, or import a .srt / .vtt file.</li>
       </ol>
       <div class="tp__actions">
-        <button class="tp__primary" @click="emit('retry')">Retry automatic transcript</button>
+        <button :class="{ tp__primary: !geminiProblem }" @click="emit('retry')">Retry automatic transcript</button>
       </div>
       <div class="tp__actions">
         <button @click="emit('paste')">Paste transcript</button>
@@ -875,5 +895,32 @@ function delay(i: number) {
     opacity: 1;
     transform: none;
   }
+}
+.tp__keynote {
+  max-width: 460px;
+  margin: 4px auto 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  background: var(--surface-2);
+  text-align: left;
+}
+.tp__keynote p {
+  margin: 0 0 8px;
+}
+.tp__keynote button {
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-medium);
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tp__keynote button:hover {
+  background: var(--accent-strong);
 }
 </style>

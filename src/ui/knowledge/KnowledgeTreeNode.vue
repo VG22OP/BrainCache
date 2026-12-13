@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useLibrary, type TreeNode } from '../../knowledge/library'
 import KnowledgeIcon from './KnowledgeIcon.vue'
+import PageMenu from './PageMenu.vue'
+import { usePageActions } from './pageActions'
 
 const props = defineProps<{ node: TreeNode; depth: number; syncStatus: Map<string, 'pending' | 'failed'> }>()
-const emit = defineEmits<{ open: [pageId: string] }>()
+const emit = defineEmits<{ open: [pageId: string]; peek: [pageId: string] }>()
 
 const lib = useLibrary()
 const PAGE_SIZE = 200
@@ -21,7 +23,25 @@ const shown = ref(PAGE_SIZE)
 const children = computed(() => (isOpen.value ? lib.childrenOf(props.node) : []))
 const visible = computed(() => children.value.slice(0, shown.value))
 
+const actions = usePageActions()
+const renaming = computed(
+  () => props.node.kind === 'page' && actions.renamingPageId.value === props.node.page.id && actions.renamingIn.value === 'tree',
+)
+const draft = ref('')
+const renameEl = ref<HTMLInputElement | null>(null)
+watch(renaming, async (on) => {
+  if (!on || props.node.kind !== 'page') return
+  draft.value = props.node.page.title
+  await nextTick()
+  renameEl.value?.focus()
+  renameEl.value?.select()
+})
+function commit() {
+  if (props.node.kind === 'page' && renaming.value) void actions.commitRename(props.node.page.id, draft.value)
+}
+
 function onRow() {
+  if (renaming.value) return
   if (props.node.kind === 'group') lib.toggle(props.node)
   else emit('open', props.node.page.id)
 }
@@ -31,10 +51,11 @@ function onRow() {
   <li class="node" role="treeitem" :aria-expanded="canExpand ? isOpen : undefined">
     <div
       class="row"
-      :class="{ active, group: node.kind === 'group' }"
+      :class="{ active, group: node.kind === 'group', 'has-menu': node.kind === 'page' }"
       :style="{ paddingLeft: `${6 + depth * 14}px` }"
       :title="node.kind === 'page' ? node.page.title : node.label"
       @click="onRow"
+      @dblclick="node.kind === 'page' && !renaming && emit('peek', node.page.id)"
     >
       <button
         v-if="canExpand"
@@ -47,10 +68,27 @@ function onRow() {
       </button>
       <span v-else class="chev chev--none" />
       <KnowledgeIcon :icon="node.kind === 'page' ? node.page.icon : undefined" :kind="node.kind === 'group' ? 'folder' : 'page'" />
-      <span class="label">{{ node.kind === 'page' ? node.page.title : node.label }}</span>
+      <input
+        v-if="renaming"
+        ref="renameEl"
+        v-model="draft"
+        class="rename"
+        aria-label="Page title"
+        @click.stop
+        @keydown.enter.prevent="commit"
+        @keydown.esc.stop="actions.cancelRename()"
+        @blur="commit"
+      />
+      <span v-else class="label">{{ node.kind === 'page' ? node.page.title : node.label }}</span>
       <span v-if="node.kind === 'group'" class="count">{{ node.count }}</span>
       <span v-if="loading" class="spin" aria-label="Loading" />
       <span v-else-if="status" class="dot" :class="status" :title="status === 'failed' ? 'A capture failed to sync' : 'Captures syncing'" />
+      <PageMenu
+        v-if="node.kind === 'page' && !renaming"
+        :url="node.page.url"
+        @rename="actions.startRename(node.page.id, 'tree')"
+        @delete="actions.deletePage(node.page.id, node.page.title)"
+      />
     </div>
     <ul v-if="isOpen && canExpand" role="group">
       <KnowledgeTreeNode
@@ -60,6 +98,7 @@ function onRow() {
         :depth="depth + 1"
         :sync-status="syncStatus"
         @open="emit('open', $event)"
+        @peek="emit('peek', $event)"
       />
       <li v-if="!children.length && !loading && node.kind === 'page'" class="none" :style="{ paddingLeft: `${30 + depth * 14}px` }">
         No pages inside
@@ -184,5 +223,18 @@ ul {
   color: var(--text-2);
   font-size: 12px;
   cursor: pointer;
+}
+.rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
 }
 </style>

@@ -62,6 +62,7 @@ const gridStyle = computed(() => {
 let spaceHeld = false
 function onPointerDown(e: PointerEvent) {
   const onBackground = e.target === viewportEl.value || (e.target as HTMLElement).classList.contains('world')
+  if (onBackground && e.button === 0) ws.select(null)
   const wantsPan = e.button === 1 || (e.button === 0 && (onBackground || spaceHeld))
   if (!wantsPan) return
   e.preventDefault()

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import type { ID, Locator } from '../knowledge/models'
-import type { CaptureAdapter } from './types'
+import type { CaptureAdapter, ResolvedSelection } from './types'
 import { captureSelection } from './captureEngine'
 
 export interface Anchor {
@@ -46,20 +46,40 @@ export const useNotesMode = defineStore('notesMode', () => {
       const resolved = await adapter.resolve(a.pos, pos)
       if (!resolved) return
       anchor.value = null
-      flash.value = { objectId: adapter.objectId, locator: resolved.locator, until: Date.now() + 1200 }
-      const f = flash.value
-      setTimeout(() => {
-        if (flash.value === f) flash.value = null
-      }, 1200)
-      await captureSelection(adapter, resolved)
+      await runCapture(adapter, resolved)
     } finally {
       capturing.value = false
     }
+  }
+
+  /**
+   * Capture from an already-resolved selection, outside the anchor state
+   * machine (e.g. select text in a PDF and press S). Behaves exactly like
+   * the Notes Mode tail: emphasize the passage, persist it, queue the sync.
+   */
+  async function captureResolved(adapter: CaptureAdapter, resolved: ResolvedSelection) {
+    if (capturing.value) return
+    capturing.value = true
+    try {
+      await runCapture(adapter, resolved)
+    } finally {
+      capturing.value = false
+    }
+  }
+
+  /** Shared capture tail: brief flash, then persist + queue the sync. */
+  async function runCapture(adapter: CaptureAdapter, resolved: ResolvedSelection) {
+    flash.value = { objectId: adapter.objectId, locator: resolved.locator, until: Date.now() + 1200 }
+    const f = flash.value
+    setTimeout(() => {
+      if (flash.value === f) flash.value = null
+    }, 1200)
+    await captureSelection(adapter, resolved)
   }
 
   function revealCapture(sourceId: ID, locator: Locator) {
     reveal.value = { sourceId, locator, nonce: Date.now() }
   }
 
-  return { enabled, anchor, capturing, flash, reveal, setEnabled, clearAnchor, handlePoint, revealCapture }
+  return { enabled, anchor, capturing, flash, reveal, setEnabled, clearAnchor, handlePoint, captureResolved, revealCapture }
 })

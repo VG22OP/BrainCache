@@ -23,9 +23,15 @@ const current = computed(() => {
   return lib.pages.get(id) ?? { id, title: 'Linked page', icon: undefined }
 })
 
+/** Only pages of the library this source's captures sync to (Books for PDFs, Videos for YouTube). */
+const library = computed(() => lib.libraryFor(source.value?.type === 'youtube' ? 'youtube' : 'pdf'))
 const options = computed(() => {
-  if (query.value.trim()) return lib.search(query.value, 30)
-  return [...lib.pages.values()].filter((p) => !p.nested).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 40)
+  const id = library.value?.id
+  if (query.value.trim()) return lib.search(query.value, 60).filter((p) => p.libraryId === id).slice(0, 30)
+  return [...lib.pages.values()]
+    .filter((p) => p.libraryId === id && !p.nested)
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .slice(0, 40)
 })
 
 async function toggle() {
@@ -50,7 +56,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocDown, tru
 </script>
 
 <template>
-  <div v-if="lib.libraryId" ref="root" class="target">
+  <div v-if="library" ref="root" class="target">
     <button class="target__btn" :title="`Captures from this PDF go to: ${current?.title ?? 'its own page'}`" @click="toggle">
       <span class="arrow">→</span>
       <span class="name">{{ current?.title ?? 'Own page' }}</span>

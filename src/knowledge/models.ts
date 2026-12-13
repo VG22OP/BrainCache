@@ -458,5 +458,7 @@ export interface ProviderConnection {
   }
   /** The destination doubles as the Knowledge Library shown in the sidebar. */
   library?: LibraryState
+  /** Sidebar state per library (data source id); `library` is the older Books-only form. */
+  libraries?: Record<string, LibraryState>
   cachedAt: number
 }

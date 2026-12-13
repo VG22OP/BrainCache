@@ -6,8 +6,11 @@ import { useLibrary } from '../knowledge/library'
 import { useWorkspace } from '../stores/workspace'
 import type { YouTubeSource } from '../knowledge/models'
 import KnowledgeIcon from './knowledge/KnowledgeIcon.vue'
+import AiSettings from './AiSettings.vue'
 
+const props = defineProps<{ initialTab?: 'notion' | 'ai' }>()
 const emit = defineEmits<{ close: [] }>()
+const tab = ref<'notion' | 'ai'>(props.initialTab ?? 'notion')
 
 // The databases the user created for this workspace.
 const BOOKS_DATA_SOURCE = '40aad8d0-b78d-8073-ae0e-000b828d9e17'
@@ -189,15 +192,14 @@ async function runMigration(dryRun: boolean, archiveOld = false) {
 
 // ---------- Library folders ----------
 const lib = useLibrary()
-const shape = computed(() => conn.value?.library?.shape)
 /** '' = automatic, '-' = no folders, otherwise a property name. */
-const folderChoice = computed(() => {
-  const g = conn.value?.library?.groupProp
+function folderChoice(libraryId: string) {
+  const g = lib.libStateOf(libraryId).groupProp
   return g === undefined ? '' : g === null ? '-' : g
-})
-function onFolderChoice(e: Event) {
+}
+function onFolderChoice(libraryId: string, e: Event) {
   const v = (e.target as HTMLSelectElement).value
-  void lib.setGroupProp(v === '' ? undefined : v === '-' ? null : v)
+  void lib.setGroupProp(libraryId, v === '' ? undefined : v === '-' ? null : v)
 }
 
 async function disconnect() {
@@ -220,9 +222,15 @@ onMounted(refreshStatus)
 <template>
   <div class="panel" @pointerdown.stop>
     <header>
-      <strong>Knowledge provider · Notion</strong>
+      <div class="tabs" role="tablist" aria-label="Settings">
+        <button role="tab" :aria-selected="tab === 'notion'" :class="{ on: tab === 'notion' }" @click="tab = 'notion'">Notion</button>
+        <button role="tab" :aria-selected="tab === 'ai'" :class="{ on: tab === 'ai' }" @click="tab = 'ai'">AI keys</button>
+      </div>
       <button class="x" @click="emit('close')">×</button>
     </header>
+
+    <AiSettings v-if="tab === 'ai'" />
+    <template v-else>
 
     <p v-if="error" class="error">{{ error }}</p>
 
@@ -339,16 +347,26 @@ onMounted(refreshStatus)
         </p>
       </div>
 
-      <template v-if="pdfDestination">
+      <template v-for="l in lib.libraries" :key="l.id">
         <label class="field">
-          <span>Folders in the sidebar</span>
-          <select :value="folderChoice" :disabled="lib.refreshing" @change="onFolderChoice">
-            <option value="">Automatic{{ lib.groupProp ? ` (${lib.groupProp})` : shape?.parentProp ? ` (${shape.parentProp})` : '' }}</option>
+          <span>Folders in {{ l.title }}</span>
+          <select :value="folderChoice(l.id)" :disabled="lib.refreshingIds.has(l.id)" @change="onFolderChoice(l.id, $event)">
+            <option value="">
+              Automatic{{
+                lib.groupPropOf(l.id)
+                  ? ` (${lib.groupPropOf(l.id)})`
+                  : lib.libStateOf(l.id).shape?.parentProp
+                    ? ` (${lib.libStateOf(l.id).shape?.parentProp})`
+                    : ''
+              }}
+            </option>
             <option value="-">No folders</option>
-            <option v-for="g in shape?.groupCandidates ?? []" :key="g.name" :value="g.name">{{ g.name }}</option>
+            <option v-for="g in lib.libStateOf(l.id).shape?.groupCandidates ?? []" :key="g.name" :value="g.name">{{ g.name }}</option>
           </select>
         </label>
-        <p v-if="shape?.parentProp" class="muted small">Nested by “{{ shape.parentProp }}” (sub-items).</p>
+        <p v-if="lib.libStateOf(l.id).shape?.parentProp" class="muted small">
+          {{ l.title }} is nested by “{{ lib.libStateOf(l.id).shape?.parentProp }}” (sub-items).
+        </p>
       </template>
 
       <p class="muted small">
@@ -366,6 +384,7 @@ onMounted(refreshStatus)
     </section>
 
     <p v-else class="muted">{{ busy ? 'Checking…' : 'Local server unreachable. Start it with npm run dev.' }}</p>
+    </template>
   </div>
 </template>
 
@@ -383,6 +402,26 @@ onMounted(refreshStatus)
   box-shadow: var(--shadow-lg);
   z-index: 40;
   font-size: 13px;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.tabs button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.tabs button.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
 }
 header {
   display: flex;

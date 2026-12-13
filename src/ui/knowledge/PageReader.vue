@@ -7,11 +7,14 @@ import type { Capture, ID } from '../../knowledge/models'
 import { formatTime } from '../../sources/youtube/url'
 import KnowledgeBlocks from './KnowledgeBlocks.vue'
 import KnowledgeIcon from './KnowledgeIcon.vue'
+import { usePageActions } from './pageActions'
 
+const props = withDefaults(defineProps<{ mode?: 'full' | 'side' }>(), { mode: 'full' })
 const emit = defineEmits<{
   back: []
+  expand: []
   openPage: [id: string, title?: string]
-  openOnCanvas: [objectId: ID]
+  openSource: [sourceId: ID]
   jump: [capture: Capture]
 }>()
 
@@ -57,17 +60,12 @@ function syncLabel(c: Capture) {
   return 'Syncing'
 }
 
-/** The PDF on the canvas this page holds knowledge from, if any. */
-const canvasObject = computed(() => {
-  const id = lib.openPageId
-  if (!id) return null
-  const sourceIds = new Set<ID>()
-  if (meta.value?.linkedSourceId) sourceIds.add(meta.value.linkedSourceId)
-  for (const s of ws.sources.values()) if (s.knowledgePageId === id) sourceIds.add(s.id)
-  for (const c of ws.captures.values()) if (c.knowledgePageId === id) sourceIds.add(c.sourceId)
-  for (const o of ws.objects.values()) if (o.type === 'pdf' && sourceIds.has(o.data.sourceId)) return o
-  return null
-})
+/**
+ * The stored PDF or video this page holds knowledge from, if any. Opening it
+ * goes to its window, on whichever canvas has it (or adds one here).
+ */
+const pageActions = usePageActions()
+const linkedSource = computed(() => (lib.openPageId ? pageActions.sourceForPage(lib.openPageId) : null))
 
 const notice = computed(() => {
   if (lib.contentLoading && blocks.value) return { kind: 'info', text: 'Checking Notion for changes…' }
@@ -77,18 +75,35 @@ const notice = computed(() => {
 </script>
 
 <template>
-  <article class="reader" aria-live="polite">
+  <article class="reader" :class="{ 'reader--side': props.mode === 'side' }" aria-live="polite">
     <header class="bar">
-      <button class="back" title="Back (Esc)" @click="emit('back')">
+      <button v-if="props.mode === 'full'" class="back" title="Back (Esc)" @click="emit('back')">
         <svg viewBox="0 0 16 16"><path d="M10 3.5L5.5 8 10 12.5" /></svg>
         Back
       </button>
+      <template v-else>
+        <button class="icon" title="Close (Esc)" aria-label="Close" @click="emit('back')">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+        <button class="icon" title="Open full page" aria-label="Open full page" @click="emit('expand')">
+          <svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" /></svg>
+        </button>
+      </template>
       <div class="crumb">
         <KnowledgeIcon :icon="meta?.icon" kind="page" />
         <span>{{ meta?.title }}</span>
       </div>
       <div class="actions">
-        <button v-if="canvasObject" @click="emit('openOnCanvas', canvasObject.id)">Open on canvas</button>
+        <button
+          v-if="linkedSource"
+          class="open-source"
+          :title="`Open “${linkedSource.name}” on the canvas`"
+          @click="emit('openSource', linkedSource.id)"
+        >
+          <svg v-if="linkedSource.type === 'pdf'" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.5 5v9.2h-8.5z M9 1.8V5.3h3.5" /></svg>
+          <svg v-else viewBox="0 0 16 16"><rect x="1.8" y="3.5" width="12.4" height="9" rx="2" /><path d="M6.8 6.2v3.6l3-1.8z" /></svg>
+          {{ linkedSource.type === 'pdf' ? 'Open PDF' : 'Open video' }}
+        </button>
         <a v-if="meta?.url" :href="meta.url" target="_blank" rel="noreferrer noopener">Open in Notion ↗</a>
       </div>
     </header>
@@ -186,6 +201,41 @@ svg {
 .back:hover {
   background: var(--hover);
   color: var(--text);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.icon svg {
+  width: 14px;
+  height: 14px;
+}
+.icon:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.reader--side .bar {
+  gap: 6px;
+  padding: 0 10px 0 8px;
+}
+.reader--side .actions a {
+  /* Narrow panel: keep just the arrow-sized link label short. */
+  white-space: nowrap;
+}
+.reader--side .page {
+  padding: 20px 20px 60px;
+  font-size: 14.5px;
+}
+.reader--side .title {
+  font-size: 22px;
 }
 .crumb {
   flex: 1;
@@ -348,5 +398,18 @@ svg {
 }
 .sync.failed {
   color: var(--danger);
+}
+.open-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.open-source svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
 }
 </style>

@@ -18,6 +18,7 @@ import PageReader from './ui/knowledge/PageReader.vue'
 import TopicPage from './ui/knowledge/TopicPage.vue'
 import { useLibrary } from './knowledge/library'
 import { useTopicView } from './knowledge/topicView'
+import { readerMode, sideWidth, saveSideWidth, SIDE_MIN } from './knowledge/readerMode'
 import type { CanvasObject, Capture, ID } from './knowledge/models'
 
 const ws = useWorkspace()
@@ -27,6 +28,11 @@ const lib = useLibrary()
 const { openTopicId, openTopic, closeTopic } = useTopicView()
 const ready = ref(false)
 const showNotion = ref(false)
+const settingsTab = ref<'notion' | 'ai'>('notion')
+function onOpenSettings(e: Event) {
+  settingsTab.value = (e as CustomEvent).detail === 'ai' ? 'ai' : 'notion'
+  showNotion.value = true
+}
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(0)
 /** Transform-free layer where embedded YouTube players live; see playerPortal.ts. */
@@ -49,12 +55,14 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('paste', onPaste)
   window.addEventListener('hashchange', syncRoute)
+  window.addEventListener('bc:open-settings', onOpenSettings)
   syncRoute()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('paste', onPaste)
   window.removeEventListener('hashchange', syncRoute)
+  window.removeEventListener('bc:open-settings', onOpenSettings)
   setPortalRoot(null)
 })
 
@@ -68,6 +76,7 @@ function syncRoute() {
   const topic = location.hash.match(/^#\/topic\/(.+)$/)
   if (page) {
     const id = decodeURIComponent(page[1])
+    readerMode.value = 'full'
     if (openTopicId.value) closeTopic()
     if (id !== lib.openPageId) void lib.openPage(id, pageHints.get(id))
   } else if (topic) {
@@ -82,9 +91,63 @@ function syncRoute() {
 
 function openPage(id: ID, title?: string) {
   if (title) pageHints.set(id, { title })
+  // While the side panel is open, pages load into it instead.
+  if (sideOpen.value) {
+    void lib.openPage(id, pageHints.get(id))
+    return
+  }
   showNotion.value = false
   inAppDepth++
   location.hash = `#/page/${encodeURIComponent(id)}`
+}
+
+// ---------- Side panel (double-click a page) ----------
+const sideOpen = computed(() => !!lib.openPageId && readerMode.value === 'side')
+/** The page covers the canvas (full reader or topic): canvas shortcuts are off. */
+const covered = computed(() => (!!lib.openPageId && readerMode.value === 'full') || !!openTopicId.value)
+
+function peekPage(id: ID) {
+  showNotion.value = false
+  if (openTopicId.value) closeTopic()
+  readerMode.value = 'side'
+  // Leave the full-page route without a hashchange (that would close the page).
+  if (location.hash) {
+    inAppDepth = 0
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+  if (id !== lib.openPageId) void lib.openPage(id, pageHints.get(id))
+}
+function closeSide() {
+  lib.closePage()
+  readerMode.value = 'full'
+}
+function expandSide() {
+  const id = lib.openPageId
+  if (!id) return
+  readerMode.value = 'full'
+  inAppDepth = 1
+  location.hash = `#/page/${encodeURIComponent(id)}`
+}
+function startSideResize(e: PointerEvent) {
+  e.preventDefault()
+  const el = e.currentTarget as HTMLElement
+  el.setPointerCapture(e.pointerId)
+  const startX = e.clientX
+  const startW = sideWidth.value
+  const move = (ev: PointerEvent) => {
+    // The panel sits left of the sidebar, so dragging left widens it.
+    const max = Math.max(SIDE_MIN, window.innerWidth * 0.7)
+    sideWidth.value = Math.min(max, Math.max(SIDE_MIN, startW + (startX - ev.clientX)))
+  }
+  const up = () => {
+    el.removeEventListener('pointermove', move)
+    el.removeEventListener('pointerup', up)
+    el.removeEventListener('pointercancel', up)
+    saveSideWidth()
+  }
+  el.addEventListener('pointermove', move)
+  el.addEventListener('pointerup', up)
+  el.addEventListener('pointercancel', up)
 }
 
 function openTopicPage(id: ID) {
@@ -110,7 +173,18 @@ watch(openTopicId, (id) => {
   }
 })
 
+// Switching canvas: restore that canvas's own view.
+watch(
+  () => ws.canvas?.id,
+  (id, prev) => {
+    if (prev && id && ws.canvas) view.setCamera(ws.canvas.camera)
+  },
+  // Sync, so a jump to a window on that canvas can pan after this.
+  { flush: 'sync' },
+)
+
 function openCanvas() {
+  if (sideOpen.value && !openTopicId.value) return
   if (!lib.openPageId && !openTopicId.value) return
   inAppDepth = 0
   location.hash = ''
@@ -133,11 +207,17 @@ function focusObject(objectId: ID) {
 }
 
 /** Find or recreate the canvas window for a stored source. */
-function ensureSourceObject(sourceId: ID): CanvasObject | undefined {
-  const existing = [...ws.objects.values()].find(
-    (o) => (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === sourceId,
-  )
+async function ensureSourceObject(sourceId: ID): Promise<CanvasObject | undefined> {
+  const holds = (o: CanvasObject) => (o.type === 'pdf' || o.type === 'youtube') && o.data.sourceId === sourceId
+  const existing = [...ws.objects.values()].find(holds)
   if (existing) return existing
+  // Open on another canvas? Go there rather than duplicating the window.
+  const elsewhere = await ws.findSourceCanvas(sourceId)
+  if (elsewhere) {
+    await ws.switchCanvas(elsewhere)
+    const there = [...ws.objects.values()].find(holds)
+    if (there) return there
+  }
   const source = ws.sources.get(sourceId)
   if (!source) return undefined
   const size = getObjectType(source.type).defaultSize
@@ -147,8 +227,8 @@ function ensureSourceObject(sourceId: ID): CanvasObject | undefined {
 }
 
 /** From a capture in the reader to its exact place in the source. */
-function jumpToCapture(c: Capture) {
-  const obj = ensureSourceObject(c.sourceId)
+async function jumpToCapture(c: Capture) {
+  const obj = await ensureSourceObject(c.sourceId)
   if (!obj) {
     ws.error = ws.sources.has(c.sourceId)
       ? `Could not open “${c.sourceName}”.`
@@ -160,8 +240,8 @@ function jumpToCapture(c: Capture) {
 }
 
 /** From a topic's source list to its canvas window. */
-function openSource(sourceId: ID) {
-  const obj = ensureSourceObject(sourceId)
+async function openSource(sourceId: ID) {
+  const obj = await ensureSourceObject(sourceId)
   if (!obj) {
     ws.error = 'That source isn’t available in this workspace.'
     return
@@ -186,7 +266,7 @@ function ensureVisible(o: CanvasObject) {
  * behaviour; only the canvas turns a URL into a window.
  */
 function onPaste(e: ClipboardEvent) {
-  if (lib.openPageId || openTopicId.value) return
+  if (covered.value) return
   if (isEditableTarget(e.target)) return
   if (document.querySelector('.frame.is-maximized, .frame.is-maximized-in-world')) return
   const text = e.clipboardData?.getData('text/plain') ?? ''
@@ -210,18 +290,55 @@ function onPaste(e: ClipboardEvent) {
 function onKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   if (t.closest('input, textarea, [contenteditable]')) return
-  if (e.key === 'Escape' && (lib.openPageId || openTopicId.value) && !showNotion.value) {
-    back()
+  if (e.key === 'Escape' && sideOpen.value && !showNotion.value && !notes.anchor) {
+    closeSide()
     return
   }
-  if (lib.openPageId || openTopicId.value) return // canvas shortcuts don't apply while reading
+  if (e.key === 'Escape' && covered.value && !showNotion.value) {
+    // Esc leaves the reader for the current canvas, however many pages deep (Back steps one page).
+    openCanvas()
+    return
+  }
+  if (covered.value) return // canvas shortcuts don't apply while reading
+  if ((e.key === 'Delete' || e.key === 'Backspace') && ws.selectedId && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // Selected window (click its header or body) → remove it; Undo is offered.
+    e.preventDefault()
+    ws.removeObject(ws.selectedId)
+    return
+  }
+  if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && ws.lastRemoved) {
+    e.preventDefault()
+    undoRemove()
+    return
+  }
   if (e.key === 'Escape') {
+    ws.select(null)
     if (notes.anchor) notes.clearAnchor()
     else if (notes.enabled) notes.setEnabled(false)
     showNotion.value = false
   } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     notes.setEnabled(!notes.enabled)
   }
+}
+
+// ---------- Undo for a removed window ----------
+const removedLabel = computed(() => {
+  const o = ws.lastRemoved
+  return o ? `${getObjectType(o.type).label} window removed` : ''
+})
+let removedTimer: number | undefined
+watch(
+  () => ws.lastRemoved,
+  (o) => {
+    clearTimeout(removedTimer)
+    if (o) removedTimer = window.setTimeout(() => (ws.lastRemoved = null), 8000)
+  },
+)
+function undoRemove() {
+  const o = ws.lastRemoved
+  if (!o) return
+  ws.restoreObject(o)
+  ws.select(o.id)
 }
 
 async function addPdfFiles(files: File[], at?: { x: number; y: number }) {
@@ -292,13 +409,25 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
 </script>
 
 <template>
-  <div class="app" :class="{ 'notes-on': notes.enabled && !lib.openPageId && !openTopicId }">
+  <div class="app" :class="{ 'notes-on': notes.enabled && !covered }">
     <KnowledgeSidebar
       @open-page="openPage"
       @open-topic="openTopicPage"
       @open-canvas="openCanvas"
-      @open-settings="showNotion = !showNotion"
+      @peek-page="peekPage"
+      @open-settings="settingsTab = 'notion'; showNotion = !showNotion"
     />
+    <aside v-if="sideOpen" class="side-dock" :style="{ width: `${sideWidth}px` }">
+      <div class="side-dock__handle" title="Drag to resize" @pointerdown="startSideResize" />
+      <PageReader
+        mode="side"
+        @back="closeSide"
+        @expand="expandSide"
+        @open-page="openPage"
+        @open-source="openSource"
+        @jump="jumpToCapture"
+      />
+    </aside>
     <main class="main">
     <CanvasView @drop-files="addPdfFiles">
       <div v-if="empty" class="empty">
@@ -312,18 +441,18 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
     <div ref="playerPortalEl" class="player-portal" />
 
     <Toolbar
-      v-show="!lib.openPageId && !openTopicId"
+      v-show="!covered"
       @add-pdf="fileInput?.click()"
       @add-note="addNote"
       @organize="runOrganize"
       @fit="fit"
-      @toggle-notion="showNotion = !showNotion"
+      @toggle-notion="settingsTab = 'notion'; showNotion = !showNotion"
     />
     <PageReader
-      v-if="lib.openPageId"
+      v-if="lib.openPageId && !sideOpen"
       @back="back"
       @open-page="openPage"
-      @open-on-canvas="focusObject"
+      @open-source="openSource"
       @jump="jumpToCapture"
     />
     <TopicPage
@@ -332,15 +461,20 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
       @jump="jumpToCapture"
       @open-source="openSource"
     />
-    <NotionPanel v-if="showNotion" @close="showNotion = false" />
+    <NotionPanel v-if="showNotion" :key="settingsTab" :initial-tab="settingsTab" @close="showNotion = false" />
 
-    <div v-if="notes.enabled && !lib.openPageId && !openTopicId" class="hint" role="status">
+    <div v-if="notes.enabled && !covered" class="hint" role="status">
       <template v-if="notes.capturing">Capturing…</template>
       <template v-else-if="notes.anchor">Start set. <b>Shift-click</b> where the passage ends · Esc to cancel</template>
       <template v-else>Notes Mode: <b>click</b> where a passage starts, then <b>Shift-click</b> where it ends</template>
     </div>
     <div v-if="importing" class="hint hint--bottom" role="status">Opening PDF…</div>
 
+    <div v-if="ws.lastRemoved && !ws.error" class="toast toast--info" role="status">
+      <span class="toast__text">{{ removedLabel }}</span>
+      <button @click="undoRemove">Undo <kbd>Ctrl Z</kbd></button>
+      <button aria-label="Dismiss" @click="ws.lastRemoved = null">×</button>
+    </div>
     <div v-if="ws.error" class="toast" role="alert">
       <span class="toast__text">{{ ws.error }}</span>
       <button @click="ws.error = null">Dismiss</button>
@@ -357,6 +491,29 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   inset: 0;
   display: flex;
   flex-direction: row-reverse;
+}
+/* Page opened by double-click: beside the canvas, left of the sidebar. */
+.side-dock {
+  position: relative;
+  flex: none;
+  min-width: 320px;
+  max-width: 70vw;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.side-dock__handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 40;
+  cursor: col-resize;
+}
+.side-dock__handle:hover,
+.side-dock__handle:active {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
 }
 /* The canvas area: toolbar, reader and overlays are positioned inside it. */
 .main {
@@ -468,6 +625,15 @@ const empty = computed(() => ready.value && ws.objects.size === 0)
   box-shadow: var(--shadow-pop);
   z-index: 60;
   animation: toast-in var(--duration-base) var(--ease-out) both;
+}
+.toast--info {
+  border-left-color: var(--accent);
+}
+.toast kbd {
+  margin-left: 4px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
 }
 .toast__text {
   flex: 1;
