@@ -233,11 +233,12 @@ function escapeHtml(s: string) {
 
 export function loginPage(cfg: AuthConfig, error = '', status = 200) {
   const google = cfg.google
-    ? `<a class="google" href="/auth/google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</a>`
+    ? `<a class="google" href="/auth/google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><span>Continue with Google</span></a>`
     : ''
+  const divider = cfg.google && cfg.password ? `<div class="divider"><span>or</span></div>` : ''
   const password = cfg.password
     ? `<form method="post" action="/login">
-  <input type="password" name="password" placeholder="Password" autocomplete="current-password" ${google ? '' : 'autofocus'} required>
+  <input type="password" name="password" placeholder="Enter password" autocomplete="current-password" ${google ? '' : 'autofocus'} required>
   <button type="submit">Sign in</button>
 </form>`
     : ''
@@ -245,21 +246,150 @@ export function loginPage(cfg: AuthConfig, error = '', status = 200) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in · BrainCache</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }
-  main { width: min(320px, 90vw); display: grid; gap: 12px; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --btn-bg: #ffffff;
+    --btn-hover: #f1f5f9;
+    --btn-border: #cbd5e1;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --err-bg: #fef2f2;
+    --err-border: #fecaca;
+    --err-text: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f19;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --btn-bg: #1f2937;
+      --btn-hover: #283548;
+      --btn-border: #374151;
+      --err-bg: rgba(220, 38, 38, 0.12);
+      --err-border: rgba(220, 38, 38, 0.3);
+      --err-text: #fca5a5;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    background-image: radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.12), transparent 55%);
+    color: var(--text);
+  }
+  .card {
+    width: min(380px, 100%);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px 28px;
+    box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.25);
+    display: grid;
+    gap: 20px;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+  .logo {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #3b82f6, #6366f1);
+    display: grid;
+    place-items: center;
+    color: white;
+    box-shadow: 0 8px 16px -4px rgba(59, 130, 246, 0.4);
+  }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+  .sub { font-size: 14px; color: var(--muted); margin: 0; }
   form { display: grid; gap: 12px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  input, button, .google { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #8886; }
-  button { background: #2563eb; color: white; border: 0; cursor: pointer; }
-  .google { display: flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none; color: inherit; background: #8881; }
-  .google:hover { background: #8882; }
-  .err { color: #dc2626; font-size: 14px; margin: 0; }
+  input, button, .google {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    padding: 11px 14px;
+    border-radius: 10px;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  }
+  input {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    outline: none;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2); }
+  button {
+    background: var(--accent);
+    color: white;
+    border: 0;
+    cursor: pointer;
+  }
+  button:hover { background: var(--accent-hover); }
+  .google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--text);
+    background: var(--btn-bg);
+    border: 1px solid var(--btn-border);
+  }
+  .google:hover { background: var(--btn-hover); }
+  .google:active, button:active { transform: scale(0.99); }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .divider::before, .divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+  .err {
+    background: var(--err-bg);
+    border: 1px solid var(--err-border);
+    color: var(--err-text);
+    font-size: 13px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    margin: 0;
+    text-align: center;
+  }
 </style></head>
-<body><main>
-  <h1>BrainCache</h1>
-  ${error ? `<p class="err">${error}</p>` : ''}
+<body><main class="card">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+    </div>
+    <h1>BrainCache</h1>
+    <p class="sub">Sign in to access your knowledge cache</p>
+  </div>
+  ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
   ${google}
+  ${divider}
   ${password}
 </main></body></html>`
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
