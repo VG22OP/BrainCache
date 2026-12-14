@@ -238,7 +238,14 @@ export function loginPage(cfg: AuthConfig, error = '', status = 200) {
   const divider = cfg.google && cfg.password ? `<div class="divider"><span>or</span></div>` : ''
   const password = cfg.password
     ? `<form method="post" action="/login">
-  <input type="password" name="password" placeholder="Enter password" autocomplete="current-password" ${google ? '' : 'autofocus'} required>
+  <div class="field">
+    <label for="email">Gmail / Email</label>
+    <input id="email" type="email" name="email" placeholder="you@gmail.com" autocomplete="email" ${google ? '' : 'autofocus'}>
+  </div>
+  <div class="field">
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" placeholder="••••••••" autocomplete="current-password" required>
+  </div>
   <button type="submit">Sign in</button>
 </form>`
     : ''
@@ -307,18 +314,20 @@ export function loginPage(cfg: AuthConfig, error = '', status = 200) {
     gap: 10px;
   }
   .logo {
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: linear-gradient(135deg, #3b82f6, #6366f1);
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    background: #0f172a;
+    border: 1px solid rgba(99, 102, 241, 0.3);
     display: grid;
     place-items: center;
-    color: white;
-    box-shadow: 0 8px 16px -4px rgba(59, 130, 246, 0.4);
+    box-shadow: 0 10px 24px -6px rgba(59, 130, 246, 0.45);
   }
   h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
   .sub { font-size: 14px; color: var(--muted); margin: 0; }
-  form { display: grid; gap: 12px; }
+  form { display: grid; gap: 14px; }
+  .field { display: grid; gap: 6px; }
+  label { font-size: 13px; font-weight: 500; color: var(--muted); }
   input, button, .google {
     font: inherit;
     font-size: 14px;
@@ -382,7 +391,18 @@ export function loginPage(cfg: AuthConfig, error = '', status = 200) {
 <body><main class="card">
   <div class="brand">
     <div class="logo" aria-hidden="true">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+      <svg width="34" height="34" viewBox="0 0 64 64" fill="none">
+        <defs>
+          <linearGradient id="core" x1="20" y1="20" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#60A5FA"/>
+            <stop offset="1" stop-color="#6366F1"/>
+          </linearGradient>
+        </defs>
+        <path d="M32 10L51 21V43L32 54L13 43V21L32 10Z" stroke="#E2E8F0" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M32 10V24M13 21L25 28M51 21L39 28M32 54V40" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
+        <path d="M32 20L42 26V38L32 44L22 38V26L32 20Z" fill="url(#core)"/>
+        <path d="M32 20V32M32 32L42 26M32 32L22 26" stroke="#DBEAFE" stroke-width="2" stroke-linecap="round"/>
+      </svg>
     </div>
     <h1>BrainCache</h1>
     <p class="sub">Sign in to access your knowledge cache</p>
