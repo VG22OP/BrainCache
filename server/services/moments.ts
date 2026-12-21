@@ -15,6 +15,7 @@
  * client's moment queue knows whether to wait and try again.
  */
 
+import { setting } from '../context.js'
 import { callJsonModel, summaryConfigured } from './ai.js'
 import { geminiConfigured } from './gemini.js'
 import { formatTime } from './youtube.js'
@@ -139,8 +140,8 @@ async function fromVideo(req: MomentRequest, start: number, end: number): Promis
 }
 
 async function geminiJson(parts: object[]): Promise<unknown> {
-  const apiKey = process.env.GEMINI_API_KEY!.trim()
-  const model = process.env.GEMINI_MOMENT_MODEL?.trim() || process.env.GEMINI_MODEL?.trim() || DEFAULT_MOMENT_MODEL
+  const apiKey = setting('GEMINI_API_KEY')!.trim()
+  const model = setting('GEMINI_MOMENT_MODEL')?.trim() || setting('GEMINI_MODEL')?.trim() || DEFAULT_MOMENT_MODEL
   let res: Response
   try {
     res = await fetch(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {

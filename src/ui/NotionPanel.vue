@@ -76,6 +76,9 @@ async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
 async function refreshStatus() {
   const s = await run(() => provider.status())
   serverConnected.value = s === undefined ? null : !!s
+  if (s && !conn.value) {
+    await syncService.saveConnection({ providerId: 'notion', accountName: s.accountName, cachedAt: Date.now() })
+  }
 }
 
 async function connect() {

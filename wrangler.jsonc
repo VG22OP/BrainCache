@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "braincache",
-  "main": "server/worker.ts",
+  "main": "server/runtime/worker.ts",
   "compatibility_date": "2026-12-01",
-  // nodejs_compat also fills process.env from vars and secrets, which the AI modules read.
+  // nodejs_compat also fills process.env from vars and secrets, which the server reads.
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./dist",
@@ -16,6 +16,10 @@
     // No id: `wrangler deploy` creates the namespace on first deploy.
     { "binding": "BRAINCACHE_KV" }
   ],
-  // Sign-in password: a secret, not a var. Set with `npx wrangler secret put APP_PASSWORD`.
+  // Secrets (`npx wrangler secret put NAME`): SESSION_SECRET, DATA_KEY, ALLOWED_EMAILS,
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APP_PASSWORD. See README → Deploy.
+  "workers_dev": true,
+  // Preview URLs would be extra public addresses sharing the production data.
+  "preview_urls": false,
   "observability": { "enabled": true }
 }

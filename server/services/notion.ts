@@ -1,3 +1,4 @@
+import { requestContext } from '../context.js'
 import { Client, APIResponseError, isNotionClientError } from '@notionhq/client'
 import { iconOf } from './knowledge.js'
 import { formatTime } from './youtube.js'
@@ -200,11 +201,12 @@ function chunk(text: string, size = 1900) {
 const blockLink = (pageUrl: string | undefined, blockId: string) =>
   pageUrl ? `${pageUrl}#${blockId.replace(/-/g, '')}` : undefined
 
-// `${dataSourceId}:${sourceId}` → that source's page. Saves a query per capture.
+// user + database + source → that source's page. Saves a query per capture.
+const cacheKey = (dataSourceId: string, c: CaptureDTO) => `${requestContext().userId}:${dataSourceId}:${c.sourceId}`
 const sourcePages = new Map<string, { id: string; url?: string }>()
 
 async function findSourcePage(client: Client, dataSourceId: string, schema: NotionSchema, c: CaptureDTO) {
-  const key = `${dataSourceId}:${c.sourceId}`
+  const key = cacheKey(dataSourceId, c)
   const cached = sourcePages.get(key)
   if (cached) return cached
   const res = await client.dataSources.query({
@@ -248,7 +250,7 @@ async function createSourcePage(client: Client, dataSourceId: string, schema: No
     properties: properties as never,
   })) as { id: string; url?: string }
   const page = { id: created.id, url: created.url }
-  sourcePages.set(`${dataSourceId}:${c.sourceId}`, page)
+  sourcePages.set(cacheKey(dataSourceId, c), page)
   return page
 }
 

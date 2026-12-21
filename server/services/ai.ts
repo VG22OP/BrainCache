@@ -6,6 +6,7 @@
  * invent a moment in the video.
  */
 
+import { setting } from '../context.js'
 import { transcriptHash, type TranscriptSegment } from './youtube.js'
 
 export interface SummaryKeyPoint {
@@ -50,14 +51,14 @@ const MAX_CHUNK_CHARS = 28_000
 const MAX_CHUNKS = 8
 
 export function summaryConfigured(): boolean {
-  return !!process.env.BRAINCACHE_AI_API_KEY?.trim() && !!process.env.BRAINCACHE_AI_MODEL?.trim()
+  return !!setting('BRAINCACHE_AI_API_KEY')?.trim() && !!setting('BRAINCACHE_AI_MODEL')?.trim()
 }
 
 function config() {
   return {
-    baseUrl: (process.env.BRAINCACHE_AI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/$/, ''),
-    apiKey: process.env.BRAINCACHE_AI_API_KEY!.trim(),
-    model: process.env.BRAINCACHE_AI_MODEL!.trim(),
+    baseUrl: (setting('BRAINCACHE_AI_BASE_URL')?.trim() || 'https://api.openai.com/v1').replace(/\/$/, ''),
+    apiKey: setting('BRAINCACHE_AI_API_KEY')!.trim(),
+    model: setting('BRAINCACHE_AI_MODEL')!.trim(),
   }
 }
 

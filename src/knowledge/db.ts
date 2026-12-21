@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { databaseName } from '../account/session'
 import type {
   Canvas,
   CanvasObject,
@@ -35,7 +36,7 @@ class BrainCacheDB extends Dexie {
   thoughtVersions!: Table<ThoughtVersion, string>
 
   constructor() {
-    super('braincache')
+    super(databaseName())
     this.version(1).stores({
       canvases: 'id',
       objects: 'id, canvasId',

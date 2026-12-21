@@ -1,18 +1,18 @@
-import { getJson, type Store } from './store.js'
+import { getJson, type Store } from '../storage/store.js'
+import { requestContext, setting, type AiState } from '../context.js'
 
 /**
- * AI provider keys set from the app's Settings → AI tab.
+ * AI provider keys set from the app's Settings → AI tab, one set per user.
  *
- * They're kept in the server's store (server/.data/ai-keys.json locally,
- * Workers KV on Cloudflare) and applied to process.env, which ai.ts /
- * gemini.ts / moments.ts read on every call, so changes take effect without a
- * restart. Keys set here win over .env / Worker secrets; removing one falls
- * back to that value. The browser only ever receives masked keys.
+ * They're kept in that user's store and resolved into the request context,
+ * which ai.ts / gemini.ts / moments.ts read through setting(). Nothing is
+ * written to process.env: it is shared by every request, so one user's key
+ * could be used for another's. The browser only ever receives masked keys.
  */
 
 const KEY = 'ai-keys'
 
-/** Settings → env var names. */
+/** Settings → setting names (also the env var names). */
 const FIELDS = {
   geminiKey: 'GEMINI_API_KEY',
   geminiModel: 'GEMINI_MODEL',
@@ -26,45 +26,42 @@ export type AiSettingsPatch = Partial<Record<Field, string | null>>
 const DEFAULT_TEXT_BASE_URL = 'https://api.openai.com/v1'
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1'
 
-/** What .env (or the real environment) said, so removing an app value can restore it. */
-const fromEnv: Partial<Record<Field, string>> = {}
-let envCaptured = false
-let saved: Partial<Record<Field, string>> = {}
-
-/**
- * Called before each API request, so a key saved by another Worker instance
- * is picked up here too.
- */
-export async function loadAiSettings(store: Store) {
-  // Capture the real environment once, before apply() starts writing to it.
-  if (!envCaptured) {
-    for (const f of Object.keys(FIELDS) as Field[]) {
-      const v = process.env[FIELDS[f]]?.trim()
-      if (v) fromEnv[f] = v
-    }
-    envCaptured = true
+function resolve(saved: AiState['saved'], fallback: AiState['fallback']): AiState {
+  const values: Record<string, string> = {}
+  for (const name of [...Object.values(FIELDS), 'GEMINI_MOMENT_MODEL']) {
+    const field = (Object.keys(FIELDS) as Field[]).find((f) => FIELDS[f] === name)
+    const v = (field ? saved[field] : undefined) ?? fallback[name]
+    if (v) values[name] = v
   }
-  saved = (await getJson<typeof saved>(store, KEY)) ?? {}
-  apply()
+  return { saved, fallback, values }
 }
 
-function apply() {
-  for (const f of Object.keys(FIELDS) as Field[]) {
-    const v = saved[f] ?? fromEnv[f]
-    if (v) process.env[FIELDS[f]] = v
-    else delete process.env[FIELDS[f]]
+/**
+ * `useEnv` lends the server's own env keys to this user. Only the owner gets
+ * them, so other users never spend the owner's quota.
+ */
+export async function loadAiSettings(store: Store, useEnv: boolean): Promise<AiState> {
+  const fallback: Record<string, string> = {}
+  if (useEnv) {
+    for (const name of [...Object.values(FIELDS), 'GEMINI_MOMENT_MODEL']) {
+      const v = process.env[name]?.trim()
+      if (v) fallback[name] = v
+    }
   }
+  return resolve((await getJson<AiState['saved']>(store, KEY)) ?? {}, fallback)
 }
 
 export async function saveAiSettings(store: Store, patch: AiSettingsPatch) {
+  const ctx = requestContext()
+  const saved: Record<string, string> = { ...ctx.ai.saved }
   for (const [k, v] of Object.entries(patch) as [Field, string | null | undefined][]) {
     if (!(k in FIELDS) || v === undefined) continue
     const value = typeof v === 'string' ? v.trim() : ''
     if (value) saved[k] = value
-    else delete saved[k] // null / '' = stop overriding .env
+    else delete saved[k] // null / '' = stop overriding the server's value
   }
-  await store.put(KEY, JSON.stringify(saved, null, 2))
-  apply()
+  await store.put(KEY, JSON.stringify(saved))
+  ctx.ai = resolve(saved, ctx.ai.fallback)
 }
 
 export function maskKey(key: string | undefined) {
@@ -73,12 +70,13 @@ export function maskKey(key: string | undefined) {
 }
 
 function source(f: Field): 'app' | 'env' | null {
-  return saved[f] ? 'app' : fromEnv[f] ? 'env' : null
+  const { saved, fallback } = requestContext().ai
+  return saved[f] ? 'app' : fallback[FIELDS[f]] ? 'env' : null
 }
 
 /** Masked view for the Settings → AI tab. */
 export function describeAiSettings() {
-  const env = (f: Field) => process.env[FIELDS[f]]?.trim() || undefined
+  const env = (f: Field) => setting(FIELDS[f])
   const gKey = env('geminiKey')
   return {
     gemini: {
@@ -120,7 +118,7 @@ export interface KeyTestResult {
 
 /** Check a Gemini key (the given one, or the current one) by listing models. */
 export async function testGemini(apiKey?: string, model?: string): Promise<KeyTestResult> {
-  const key = (apiKey ?? process.env.GEMINI_API_KEY ?? '').trim()
+  const key = (apiKey ?? setting('GEMINI_API_KEY') ?? '').trim()
   if (!key) return { ok: false, message: 'No Gemini key set.' }
   const shapeWarning = looksLikeGeminiKey(key)
     ? ''
@@ -147,15 +145,15 @@ export async function testGemini(apiKey?: string, model?: string): Promise<KeyTe
     .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
     .map((m) => m.name.replace(/^models\//, ''))
     .filter((m) => /gemini/.test(m) && !/image|tts|embedding|live|audio/.test(m))
-  const want = (model ?? process.env.GEMINI_MODEL ?? '').trim()
+  const want = (model ?? setting('GEMINI_MODEL') ?? '').trim()
   const modelNote = want && !models.includes(want) ? ` Model “${want}” isn’t available to this key.` : ''
   return { ok: !modelNote, message: `Key works (${models.length} models available).${modelNote}${shapeWarning}`, models }
 }
 
 /** Check an OpenAI-compatible key (Groq, OpenAI, …) by listing models. */
 export async function testText(apiKey?: string, baseUrl?: string, model?: string): Promise<KeyTestResult> {
-  const key = (apiKey ?? process.env.BRAINCACHE_AI_API_KEY ?? '').trim()
-  const base = (baseUrl ?? process.env.BRAINCACHE_AI_BASE_URL ?? DEFAULT_TEXT_BASE_URL).trim().replace(/\/$/, '')
+  const key = (apiKey ?? setting('BRAINCACHE_AI_API_KEY') ?? '').trim()
+  const base = (baseUrl ?? setting('BRAINCACHE_AI_BASE_URL') ?? DEFAULT_TEXT_BASE_URL).trim().replace(/\/$/, '')
   if (!key) return { ok: false, message: 'No key set.' }
   let res: Response
   try {
@@ -166,7 +164,7 @@ export async function testText(apiKey?: string, baseUrl?: string, model?: string
   const body = (await res.json().catch(() => null)) as { data?: Array<{ id: string }>; error?: { message?: string } } | null
   if (!res.ok) return { ok: false, message: body?.error?.message ?? `The provider returned ${res.status}.` }
   const models = (body?.data ?? []).map((m) => m.id).filter((m) => !/whisper|tts|guard|embed|playai|orpheus/i.test(m))
-  const want = (model ?? process.env.BRAINCACHE_AI_MODEL ?? '').trim()
+  const want = (model ?? setting('BRAINCACHE_AI_MODEL') ?? '').trim()
   const modelNote = want && !models.includes(want) ? ` Model “${want}” isn’t available to this key.` : ''
   return { ok: !modelNote, message: `Key works (${models.length} models available).${modelNote}`, models }
 }

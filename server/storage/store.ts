@@ -1,11 +1,10 @@
 /**
- * Where the server keeps its few secrets (the Notion integration secret and
- * the AI keys set from Settings → AI). Locally that's files in server/.data/;
- * on Cloudflare it's a Workers KV namespace.
+ * Where the server keeps secrets and sign-in bookkeeping. Locally that's files
+ * in server/.data/; on Cloudflare it's a Workers KV namespace.
  */
 export interface Store {
   get(key: string): Promise<string | null>
-  put(key: string, value: string): Promise<void>
+  put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>
   delete(key: string): Promise<void>
 }
 

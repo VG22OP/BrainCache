@@ -6,23 +6,42 @@ An infinite-canvas knowledge workspace. Open PDFs on a canvas, turn on **Notes M
 
 ```bash
 npm install
-npm run dev        # web on http://localhost:5173, local API on 127.0.0.1:8787
+npm run dev        # no sign-in locally; web on http://localhost:5173, local API on 127.0.0.1:8787
 ```
 
-`npm run typecheck` and `npm run build` check the app and server. `node scripts/make-test-pdf.mjs` regenerates the text-layer test PDF in `test-fixtures/`.
+`npm run check` typechecks, tests and builds. `node scripts/make-test-pdf.mjs` regenerates the text-layer test PDF in `test-fixtures/`.
 
 ## Deploy (Cloudflare)
 
-One Worker serves the built app and `/api`, on the free Workers plan. Everything sits behind a password sign-in page. The password is the Worker secret `APP_PASSWORD`, and signing in sets a 30-day session cookie. Changing the password signs out every device, and 10 wrong attempts from one IP lock that IP out for 15 minutes. The site serves no one until a password is set. The Notion secret and AI keys are stored in Workers KV.
+One Worker serves the built app and `/api` on the free Workers plan.
+
+### Accounts
+
+- **Google sign-in** is how everyone gets in. Each account has its own Notion connection, AI keys and browser data.
+- `ALLOWED_EMAILS` lists who has an account; the first address is the **owner**. Add `*` to let any verified Google account sign up (publish the OAuth consent screen too).
+- `APP_PASSWORD` is an optional backup for the owner only. Ten wrong attempts from one IP lock it for 15 minutes.
+- Sessions last 30 days. The sidebar has **Sign out** and **Everywhere**. Removing an email ends its access at once.
+- AI keys set as Worker secrets are used for the owner only; everyone else adds their own under **Settings → AI**.
+- Stored Notion secrets and AI keys are encrypted with `DATA_KEY`. Changing it makes them unreadable, so users would reconnect.
+
+### First deploy
 
 1. `npx wrangler login`
-2. `npx wrangler secret put APP_PASSWORD`, then type a long password.
-3. `npm run deploy`. This builds, creates the KV namespace on the first run and deploys.
-4. Optional: add AI keys as secrets with `npx wrangler secret put GEMINI_API_KEY` (the same names as `.env.example`), or set them in the app under **Settings → AI**.
+2. In Google Cloud Console, create an OAuth client (Web application) with the redirect URI `https://<your-worker>/auth/google/callback`.
+3. Set each secret with `npx wrangler secret put NAME`: `SESSION_SECRET` and `DATA_KEY` (long random strings), `ALLOWED_EMAILS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and optionally `APP_PASSWORD`.
+4. `npm run deploy` — typechecks, tests, builds, deploys, then checks the live site. For another address, set `SMOKE_URL`.
 
-To sign out, open `/logout`.
+### Continuous deployment
 
-Test the Worker locally with `cp .dev.vars.example .dev.vars` and `npm run preview:cf`. The local password is in `.dev.vars`.
+`.github/workflows/ci.yml` checks every push and pull request. To deploy `main` automatically, add a Cloudflare API token (template *Edit Cloudflare Workers*) as the repository secret `CLOUDFLARE_API_TOKEN`.
+
+### Operating it
+
+- Health: `GET /healthz`
+- Logs: `npx wrangler tail`
+- Undo a bad release: `npx wrangler rollback`
+
+To try the Worker locally, copy `.dev.vars.example` to `.dev.vars` and run `npm run preview:cf`.
 
 Note: YouTube sometimes blocks transcript requests from cloud IP ranges. When that happens, the app falls back to a Gemini transcript (if a key is set) or to manual import.
 
@@ -72,10 +91,14 @@ src/
   layout/        Organize: pure deterministic layout function
   objects/       note object view
   ui/            toolbar, Notion panel, FPS meter
-server/          Hono API: holds the Notion secret and proxies Notion's API
-  app.ts         routes, shared by both runtimes
-  index.ts       local Node server (secrets in server/.data/, localhost only)
-  worker.ts      Cloudflare Worker (secrets in KV, password sign-in in auth.ts)
+server/          Hono API: holds each user's secrets and proxies Notion and AI APIs
+  app.ts         the API: per-request user context, errors, routes
+  routes/        notion, youtube, ai
+  services/      Notion, YouTube, Gemini and text-model clients
+  auth/          Google and owner-password sign-in, sessions, sign-in page
+  storage/       store interface and the encrypted per-user view of it
+  runtime/       node.ts (local dev) and worker.ts (Cloudflare)
+test/            end-to-end tests of the Worker (npm test)
 ```
 
 - **New object types** (YouTube, web): add an entry to `canvas/registry.ts`.

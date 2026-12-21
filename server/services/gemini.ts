@@ -12,6 +12,7 @@
  *   GEMINI_MODEL    optional, defaults to gemini-3.8-flash
  */
 
+import { setting } from '../context.js'
 import { SummaryError, type SummaryKeyPoint, type SummaryTopic, type VideoSummary } from './ai.js'
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta'
@@ -41,13 +42,13 @@ function geminiHttpError(status: number, detail: string): SummaryError {
 }
 
 export function geminiConfigured(): boolean {
-  return !!process.env.GEMINI_API_KEY?.trim()
+  return !!setting('GEMINI_API_KEY')?.trim()
 }
 
 function config() {
   return {
-    apiKey: process.env.GEMINI_API_KEY!.trim(),
-    model: process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL,
+    apiKey: setting('GEMINI_API_KEY')!.trim(),
+    model: setting('GEMINI_MODEL')?.trim() || DEFAULT_MODEL,
   }
 }
 
